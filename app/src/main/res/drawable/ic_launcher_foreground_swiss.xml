@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 左上荧光黄支出气泡（左下直角尖尾 + 墨黑描边，整体微上移改善视觉重心） -->
+    <path
+        android:fillColor="#D9FF00"
+        android:strokeColor="#0D0D0D"
+        android:strokeWidth="2.6"
+        android:strokeLineJoin="miter"
+        android:pathData="M45.5,31 H72.5 Q78,31 78,36.5 V47.5 Q78,53 72.5,53 H40 V36.5 Q40,31 45.5,31 Z" />
+    <!-- 右下墨黑收入气泡（右下直角尖尾，与主界面三元瑞士色板和谐统一） -->
+    <path
+        android:fillColor="#0D0D0D"
+        android:pathData="M58.5,58 H72.5 Q78,58 78,63.5 V74 H58.5 Q53,74 53,68.5 V63.5 Q53,58 58.5,58 Z" />
+</vector>

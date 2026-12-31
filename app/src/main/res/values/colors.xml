@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- SpineMsg 纸白暖底 -->
+    <color name="ic_launcher_background">#F5F5F0</color>
+    <!-- 启动过渡画面背景：与新浅色图标底一致，避免黑切白闪烁 -->
+    <color name="splash_background">#F5F5F0</color>
+    <!-- 首帧前窗口背景：浅色建筑纸灰 -->
+    <color name="window_background">#E8E8E1</color>
+    <!-- 桌面小组件浅色瑞士色板 -->
+    <color name="widget_card_bg">#FFFFFF</color>
+    <color name="widget_card_border">#CECEC5</color>
+    <color name="widget_action_bg">#D9FF00</color>
+    <color name="widget_text_primary">#0D0D0D</color>
+    <color name="widget_text_muted">#525252</color>
+</resources>

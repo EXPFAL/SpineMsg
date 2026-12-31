@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 暂时停用深色模式，系统暗黑时首帧前同样保持浅色建筑纸灰 -->
+    <color name="window_background">#E8E8E1</color>
+    <!-- 桌面小组件深色瑞士色板（暂保留供后续深色设计） -->
+    <color name="widget_card_bg">#1B1B19</color>
+    <color name="widget_card_border">#2E2E2B</color>
+    <color name="widget_action_bg">#D9FF00</color>
+    <color name="widget_text_primary">#F5F5F0</color>
+    <color name="widget_text_muted">#A3A39E</color>
+</resources>

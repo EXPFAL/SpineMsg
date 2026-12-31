@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 居中 SpineMsg 徽标卡片（完全落在 Android 12 圆形遮罩安全区内） -->
+    <path
+        android:fillColor="#F5F5F0"
+        android:pathData="M24,24h60v60h-60z" />
+    <!-- 左侧墨黑竖脊 -->
+    <path
+        android:fillColor="#0D0D0D"
+        android:pathData="M24,24h13.5v60h-13.5z" />
+    <!-- 外框极细建筑黑线 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#0D0D0D"
+        android:strokeWidth="1.8"
+        android:pathData="M24,24h60v60h-60z" />
+    <!-- 左上荧光黄支出气泡（微上移） -->
+    <path
+        android:fillColor="#D9FF00"
+        android:strokeColor="#0D0D0D"
+        android:strokeWidth="2.0"
+        android:strokeLineJoin="miter"
+        android:pathData="M46.5,36 H71.5 Q76,36 76,40.5 V49.5 Q76,54 71.5,54 H42 V40.5 Q42,36 46.5,36 Z" />
+    <!-- 右下墨黑收入气泡 -->
+    <path
+        android:fillColor="#0D0D0D"
+        android:pathData="M57.5,58 H71.5 Q76,58 76,62.5 V71 H57.5 Q53,71 53,66.5 V62.5 Q53,58 57.5,58 Z" />
+</vector>
