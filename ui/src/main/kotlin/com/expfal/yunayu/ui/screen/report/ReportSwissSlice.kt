@@ -2,53 +2,102 @@ package com.expfal.yunayu.ui.screen.report
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.expfal.yunayu.ui.component.SwissNavDestination
 import com.expfal.yunayu.ui.component.SwissSpineScaffold
 import com.expfal.yunayu.ui.theme.YunayuTheme
 import com.expfal.yunayu.ui.theme.smartNavBarBottomPadding
+import kotlin.math.roundToInt
 
-/** 近 6 月趋势柱点。 */
+/** 趋势柱点（周/月为近 6 期，年为 1–12 月）。 */
 data class SwissTrendPoint(
     val label: String,
     val heightFraction: Float,
     val isCurrent: Boolean = false,
+    val axisLabel: String = label,
 )
 
-/** 大类堆叠构成段。 */
-data class SwissCategorySegment(
+/** 构成色带 / 索引行的灰阶档位；本模块不使用 volt。 */
+enum class SwissShareTone { RANK_1, RANK_2, RANK_3, RANK_4, REST }
+
+/** 下钻目标：由 Route 转成 StreamDrillRequest。 */
+data class SwissCategoryDrill(
+    val tagIds: Set<Long>,
+    val uncategorizedOnly: Boolean,
+)
+
+/** 支出大类构成索引行。 */
+data class SwissCategoryIndexRow(
+    val rankText: String,
     val label: String,
+    val amountText: String,
     val percent: Int,
+    val shareFraction: Float,
+    val tone: SwissShareTone,
+    val drill: SwissCategoryDrill?,
+    val children: List<SwissCategoryIndexRow> = emptyList(),
+    val restCount: Int = 0,
+)
+
+/** 支出大类构成区状态。 */
+enum class SwissCategorySectionState { CONTENT, NO_EXPENSE }
+
+/** 支出大类构成区完整 UI 模型。 */
+data class SwissCategorySection(
+    val state: SwissCategorySectionState,
+    val countText: String,
+    val rows: List<SwissCategoryIndexRow>,
+    val emptyText: String = "",
 )
 
 /** 本期大额记录行。 */
@@ -63,19 +112,22 @@ data class ReportSwissUiState(
     val weekCode: String,
     val title: String,
     val totalExpenseText: String,
+    val deltaText: String = "",
     val balanceBadgeText: String,
+    val trendTitle: String = "近 6 月支出趋势",
     val trendAverageText: String,
     val meanLineFractionFromBottom: Float,
     val trendPoints: List<SwissTrendPoint>,
-    val categoryCountText: String,
-    val segments: List<SwissCategorySegment>,
+    val categorySection: SwissCategorySection,
+    val restExpanded: Boolean = false,
     val topShareText: String,
     val topExpenses: List<SwissTopExpenseRow>,
     val footerSummaryText: String,
     val topSectionTitle: String = "本期大额 Top 3",
+    val topEmptyText: String = "",
 )
 
-/** 切片 3A：极限密度月度统计页。 */
+/** 切片 3A：极限密度统计页。 */
 @Composable
 fun ReportSwissContent(
     state: ReportSwissUiState,
@@ -85,12 +137,26 @@ fun ReportSwissContent(
     periodSwitcher: (@Composable () -> Unit)? = null,
     onTrendPointClick: ((Int) -> Unit)? = null,
     onTopExpenseClick: ((Int) -> Unit)? = null,
+    onCategoryDrill: ((SwissCategoryDrill) -> Unit)? = null,
+    onToggleRest: () -> Unit = {},
     isDarkTheme: Boolean = false,
     onToggleTheme: () -> Unit = {},
     embeddedInSpine: Boolean = false,
 ) {
     val tokens = YunayuTheme.tokens
     val displayStyle = tokens.typography.displayStat
+    val isLargeFontScale = LocalDensity.current.fontScale > 1.3f
+
+    val allAmountTexts = remember(state.categorySection, state.topExpenses) {
+        buildList {
+            state.categorySection.rows.forEach { row ->
+                add(row.amountText)
+                row.children.forEach { child -> add(child.amountText) }
+            }
+            state.topExpenses.forEach { add(it.amountText) }
+        }
+    }
+    val amountColumnWidth = rememberAmountColumnWidth(allAmountTexts)
 
     val body: @Composable () -> Unit = {
         Column(modifier = Modifier.fillMaxWidth().fillMaxHeight().background(tokens.colors.paperHeader)) {
@@ -110,7 +176,7 @@ fun ReportSwissContent(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
             ) {
-                // 顶部月度汇总（单行左右对齐）
+                // 顶部周期汇总
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -140,6 +206,15 @@ fun ReportSwissContent(
                             maxLines = 1,
                             softWrap = false,
                         )
+                        if (state.deltaText.isNotBlank()) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = state.deltaText,
+                                style = tokens.typography.metaMono,
+                                color = tokens.colors.inkSecondary,
+                                maxLines = if (isLargeFontScale) 2 else 1,
+                            )
+                        }
                     }
                     Spacer(Modifier.width(8.dp))
                     Box(
@@ -161,303 +236,36 @@ fun ReportSwissContent(
                     color = tokens.colors.inkPrimary,
                 )
 
-                // 近 6 月柱图 + 分段高对比虚线均值参考线（黑柱用白虚线，白底与亮黄柱用深黑虚线）
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(tokens.colors.surfaceMuted)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "近 6 月支出趋势",
-                            style = tokens.typography.metaStrong,
-                            color = tokens.colors.inkPrimary,
-                        )
-                        Text(
-                            text = state.trendAverageText,
-                            style = tokens.typography.metaMono,
-                            color = tokens.colors.inkSecondary,
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    val barGap = 8.dp
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(88.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .fillMaxHeight(),
-                                horizontalArrangement = Arrangement.spacedBy(barGap),
-                                verticalAlignment = Alignment.Bottom,
-                            ) {
-                                state.trendPoints.forEachIndexed { index, point ->
-                                    val barModifier = if (point.isCurrent) {
-                                        Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight(point.heightFraction.coerceIn(0.05f, 1f))
-                                            .background(tokens.colors.volt)
-                                            .border(tokens.dimens.barHighlightStroke, tokens.colors.voltStroke)
-                                            .let { m ->
-                                                if (onTrendPointClick != null) {
-                                                    m.clickable { onTrendPointClick(index) }
-                                                } else {
-                                                    m
-                                                }
-                                            }
-                                    } else {
-                                        Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight(point.heightFraction.coerceIn(0.05f, 1f))
-                                            .background(tokens.colors.inkPrimary)
-                                            .let { m ->
-                                                if (onTrendPointClick != null) {
-                                                    m.clickable { onTrendPointClick(index) }
-                                                } else {
-                                                    m
-                                                }
-                                            }
-                                    }
-                                    Box(modifier = barModifier)
-                                }
-                            }
-
-                            val darkLine = tokens.colors.inkPrimary
-                            val whiteLine = tokens.colors.paperPure
-                            val meanFrac = state.meanLineFractionFromBottom.coerceIn(0f, 1f)
-                            Canvas(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .fillMaxHeight(),
-                            ) {
-                                val y = size.height * (1f - meanFrac)
-                                val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 6f), 0f)
-                                val strokePx = 1.5.dp.toPx()
-                                // 先画全宽深墨黑虚线（在浅底和亮黄柱上锐利清晰）
-                                drawLine(
-                                    color = darkLine,
-                                    start = Offset(0f, y),
-                                    end = Offset(size.width, y),
-                                    strokeWidth = strokePx,
-                                    pathEffect = dash,
-                                )
-                                // 仅在被穿过的黑柱区域内覆盖白色虚线
-                                val count = state.trendPoints.size
-                                if (count > 0) {
-                                    val gapPx = barGap.toPx()
-                                    val barW = (size.width - gapPx * (count - 1)) / count
-                                    state.trendPoints.forEachIndexed { idx, pt ->
-                                        val isCrossedDarkBar = !pt.isCurrent && pt.heightFraction >= meanFrac
-                                        if (isCrossedDarkBar) {
-                                            val left = idx * (barW + gapPx)
-                                            clipRect(
-                                                left = left,
-                                                top = 0f,
-                                                right = left + barW,
-                                                bottom = size.height,
-                                            ) {
-                                                drawLine(
-                                                    color = whiteLine,
-                                                    start = Offset(0f, y),
-                                                    end = Offset(size.width, y),
-                                                    strokeWidth = strokePx,
-                                                    pathEffect = dash,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Spacer(Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(barGap),
-                        ) {
-                            state.trendPoints.forEach { point ->
-                                Box(
-                                    modifier = Modifier.weight(1f),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = point.label,
-                                        style = tokens.typography.metaMono.copy(
-                                            fontWeight = if (point.isCurrent) FontWeight.Bold else FontWeight.Medium,
-                                        ),
-                                        color = if (point.isCurrent) {
-                                            tokens.colors.inkPrimary
-                                        } else {
-                                            tokens.colors.inkSecondary
-                                        },
-                                        maxLines = 1,
-                                        softWrap = false,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                // 趋势柱图 + 分段高对比虚线均值参考线（黑柱用白虚线，白底与亮黄柱用深黑虚线）
+                TrendSection(
+                    title = state.trendTitle,
+                    averageText = state.trendAverageText,
+                    meanLineFractionFromBottom = state.meanLineFractionFromBottom,
+                    trendPoints = state.trendPoints,
+                    isLargeFontScale = isLargeFontScale,
+                    onTrendPointClick = onTrendPointClick,
+                )
                 HorizontalDivider(color = tokens.colors.dividerSoft)
 
-                // 支出大类构成
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(tokens.colors.paperHeader)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "支出大类构成",
-                            style = tokens.typography.metaStrong,
-                            color = tokens.colors.inkPrimary,
-                        )
-                        Text(
-                            text = state.categoryCountText,
-                            style = tokens.typography.metaMono,
-                            color = tokens.colors.inkSecondary,
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    val segmentColors = listOf(
-                        tokens.colors.inkPrimary,
-                        tokens.colors.volt,
-                        tokens.colors.chartMidGrey,
-                        tokens.colors.chartLightGrey,
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        state.segments.forEachIndexed { index, seg ->
-                            val color = segmentColors.getOrElse(index) { tokens.colors.chartLightGrey }
-                            val stroke = if (index == 1) {
-                                Modifier.border(tokens.dimens.borderStructural, tokens.colors.voltStroke)
-                            } else {
-                                Modifier
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .weight(seg.percent.coerceAtLeast(1).toFloat())
-                                    .fillMaxHeight()
-                                    .background(color)
-                                    .then(stroke),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        state.segments.chunked(2).forEachIndexed { rowIndex, pair ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                pair.forEachIndexed { colIndex, seg ->
-                                    val idx = rowIndex * 2 + colIndex
-                                    val swatchColor = segmentColors.getOrElse(idx) { tokens.colors.chartLightGrey }
-                                    LegendSwatchItem(
-                                        color = swatchColor,
-                                        bordered = idx == 1,
-                                        text = "${seg.label} ${seg.percent}%",
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                // 支出大类构成（16dp 无字色带 + 48dp 瑞式索引表）
+                CategoryCompositionSection(
+                    section = state.categorySection,
+                    restExpanded = state.restExpanded,
+                    amountColumnWidth = amountColumnWidth,
+                    onCategoryDrill = onCategoryDrill,
+                    onToggleRest = onToggleRest,
+                )
                 HorizontalDivider(color = tokens.colors.dividerSoft)
 
-                // 本期大额 Top 3（单行俐落排布）
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(tokens.colors.paperHeader)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Bottom,
-                    ) {
-                        Text(
-                            text = state.topSectionTitle,
-                            style = tokens.typography.bodyStrong,
-                            color = tokens.colors.inkPrimary,
-                            modifier = Modifier.alignByBaseline(),
-                        )
-                        Text(
-                            text = state.topShareText,
-                            style = tokens.typography.metaMono,
-                            color = tokens.colors.inkMuted,
-                            modifier = Modifier.alignByBaseline(),
-                        )
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    state.topExpenses.forEachIndexed { index, item ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .let { m ->
-                                    if (onTopExpenseClick != null) {
-                                        m.clickable { onTopExpenseClick(index) }
-                                    } else {
-                                        m
-                                    }
-                                }
-                                .padding(vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.title,
-                                    style = tokens.typography.bodyStrong,
-                                    color = tokens.colors.inkPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = item.meta,
-                                    style = tokens.typography.metaMono,
-                                    color = tokens.colors.inkMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = item.amountText,
-                                style = tokens.typography.bodyStrong.copy(
-                                    fontWeight = FontWeight.Black,
-                                    fontFeatureSettings = "tnum",
-                                ),
-                                color = tokens.colors.inkPrimary,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                        if (index < state.topExpenses.lastIndex) {
-                            HorizontalDivider(color = tokens.colors.dividerSoft)
-                        }
-                    }
-                }
+                // 本期大额 Top N（同源索引行语法）
+                TopExpenseIndexTable(
+                    title = state.topSectionTitle,
+                    shareText = state.topShareText,
+                    rows = state.topExpenses,
+                    emptyText = state.topEmptyText,
+                    amountColumnWidth = amountColumnWidth,
+                    onTopExpenseClick = onTopExpenseClick,
+                )
             }
 
             // 固定页脚（留出舒适底边距）
@@ -514,37 +322,1051 @@ fun ReportSwissContent(
 }
 
 @Composable
-private fun LegendSwatchItem(
-    color: Color,
-    bordered: Boolean,
-    text: String,
-    modifier: Modifier = Modifier,
+private fun TrendSection(
+    title: String,
+    averageText: String,
+    meanLineFractionFromBottom: Float,
+    trendPoints: List<SwissTrendPoint>,
+    isLargeFontScale: Boolean,
+    onTrendPointClick: ((Int) -> Unit)?,
 ) {
     val tokens = YunayuTheme.tokens
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    val barGap = if (trendPoints.size > 6) 4.dp else 8.dp
+    val barAreaHeight = 88.dp
+    val selectedIndex = remember(trendPoints) { trendPoints.indexOfFirst { it.isCurrent } }
+    val hideOddForSelectedEven = isLargeFontScale &&
+        trendPoints.size == 12 &&
+        selectedIndex >= 0 &&
+        (selectedIndex + 1) % 2 == 0
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(tokens.colors.surfaceMuted)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(10.dp)
-                .background(color)
-                .then(
-                    if (bordered) {
-                        Modifier.border(tokens.dimens.borderStructural, tokens.colors.voltStroke)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = title,
+                style = tokens.typography.metaStrong,
+                color = tokens.colors.inkPrimary,
+            )
+            Text(
+                text = averageText,
+                style = tokens.typography.metaMono,
+                color = tokens.colors.inkSecondary,
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(barGap),
+            ) {
+                trendPoints.forEachIndexed { index, point ->
+                    val showLabel = if (isLargeFontScale && trendPoints.size > 6) {
+                        val isOddMonth = (index + 1) % 2 == 1
+                        when {
+                            index == selectedIndex -> true
+                            hideOddForSelectedEven && index == selectedIndex - 1 -> false
+                            else -> isOddMonth
+                        }
                     } else {
-                        Modifier
+                        true
+                    }
+                    val columnModifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .let { m ->
+                            if (onTrendPointClick != null) {
+                                m.clickable { onTrendPointClick(index) }
+                            } else {
+                                m
+                            }
+                        }
+                    Column(
+                        modifier = columnModifier,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(barAreaHeight),
+                            contentAlignment = Alignment.BottomCenter,
+                        ) {
+                            val barModifier = if (point.isCurrent) {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .fillMaxHeight(point.heightFraction.coerceIn(0.05f, 1f))
+                                    .background(tokens.colors.volt)
+                                    .border(tokens.dimens.barHighlightStroke, tokens.colors.voltStroke)
+                            } else {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .fillMaxHeight(point.heightFraction.coerceIn(0.05f, 1f))
+                                    .background(tokens.colors.inkPrimary)
+                            }
+                            Box(modifier = barModifier)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val labelModifier = if (isLargeFontScale && trendPoints.size > 6) {
+                                Modifier.wrapContentWidth(unbounded = true)
+                            } else {
+                                Modifier
+                            }
+                            Text(
+                                text = if (showLabel) point.axisLabel else "",
+                                style = tokens.typography.metaMono.copy(
+                                    fontWeight = if (point.isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                ),
+                                color = if (point.isCurrent) {
+                                    tokens.colors.inkPrimary
+                                } else {
+                                    tokens.colors.inkSecondary
+                                },
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = labelModifier,
+                            )
+                        }
+                    }
+                }
+            }
+
+            val darkLine = tokens.colors.inkPrimary
+            val whiteLine = tokens.colors.paperPure
+            val meanFrac = meanLineFractionFromBottom.coerceIn(0f, 1f)
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(barAreaHeight)
+                    .align(Alignment.TopStart),
+            ) {
+                val y = size.height * (1f - meanFrac)
+                val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 6f), 0f)
+                val strokePx = 1.5.dp.toPx()
+                // 先画全宽深墨黑虚线（在浅底和亮黄柱上锐利清晰）
+                drawLine(
+                    color = darkLine,
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = strokePx,
+                    pathEffect = dash,
+                )
+                // 仅在被穿过的黑柱区域内覆盖白色虚线
+                val count = trendPoints.size
+                if (count > 0) {
+                    val gapPx = barGap.toPx()
+                    val barW = (size.width - gapPx * (count - 1)) / count
+                    trendPoints.forEachIndexed { idx, pt ->
+                        val isCrossedDarkBar = !pt.isCurrent && pt.heightFraction >= meanFrac
+                        if (isCrossedDarkBar) {
+                            val left = idx * (barW + gapPx)
+                            clipRect(
+                                left = left,
+                                top = 0f,
+                                right = left + barW,
+                                bottom = size.height,
+                            ) {
+                                drawLine(
+                                    color = whiteLine,
+                                    start = Offset(0f, y),
+                                    end = Offset(size.width, y),
+                                    strokeWidth = strokePx,
+                                    pathEffect = dash,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryCompositionSection(
+    section: SwissCategorySection,
+    restExpanded: Boolean,
+    amountColumnWidth: Dp,
+    onCategoryDrill: ((SwissCategoryDrill) -> Unit)?,
+    onToggleRest: () -> Unit,
+) {
+    val tokens = YunayuTheme.tokens
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(tokens.colors.paperHeader)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "支出大类构成",
+                style = tokens.typography.metaStrong,
+                color = tokens.colors.inkPrimary,
+            )
+            Text(
+                text = section.countText,
+                style = tokens.typography.metaMono,
+                color = tokens.colors.inkSecondary,
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        if (section.state == SwissCategorySectionState.NO_EXPENSE || section.rows.isEmpty()) {
+            SectionEmptyNote(
+                text = section.emptyText.ifEmpty { "本期支出暂无分类数据" },
+            )
+        } else {
+            // 色带与索引表共用一个外框，色带底边由单个分隔线承担，不双线
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(tokens.colors.paperPure, tokens.shapes.sharp)
+                    .border(tokens.dimens.borderStructural, tokens.colors.inkPrimary, tokens.shapes.sharp)
+                    .clip(tokens.shapes.sharp),
+            ) {
+                ShareRibbon(rows = section.rows)
+                HorizontalDivider(
+                    thickness = tokens.dimens.borderStructural,
+                    color = tokens.colors.inkPrimary,
+                )
+                SwissIndexTable(
+                    rows = section.rows,
+                    restExpanded = restExpanded,
+                    amountColumnWidth = amountColumnWidth,
+                    onCategoryDrill = onCategoryDrill,
+                    onToggleRest = onToggleRest,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShareRibbon(
+    rows: List<SwissCategoryIndexRow>,
+) {
+    val tokens = YunayuTheme.tokens
+    val density = LocalDensity.current
+    val minSegmentPx = with(density) { 2.dp.toPx() }
+    val dividerStrokePx = with(density) { tokens.dimens.borderStructural.toPx() }
+    val a11yDescription = remember(rows) {
+        "支出构成：" + rows.joinToString("，") { "${it.label} ${it.percent}%" }
+    }
+    val fractions = remember(rows) { rows.map { it.shareFraction } }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(16.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = a11yDescription
+            },
+    ) {
+        Layout(
+            content = {
+                rows.forEach { row ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(swatchColorForTone(row.tone)),
+                    )
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        ) { measurables, constraints ->
+            val totalWidth = constraints.maxWidth
+            val height = constraints.maxHeight
+            val widths = computeRibbonSegmentWidthsPx(
+                fractions = fractions,
+                totalWidthPx = totalWidth,
+                minWidthPx = minSegmentPx,
+            )
+            val placeables = measurables.mapIndexed { idx, measurable ->
+                measurable.measure(Constraints.fixed(width = widths[idx], height = height))
+            }
+            layout(totalWidth, height) {
+                var x = 0
+                placeables.forEachIndexed { idx, placeable ->
+                    placeable.placeRelative(x = x, y = 0)
+                    x += widths[idx]
+                }
+            }
+        }
+
+        val separatorColor = tokens.colors.paperPure
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val widths = computeRibbonSegmentWidthsPx(
+                fractions = fractions,
+                totalWidthPx = size.width.roundToInt(),
+                minWidthPx = minSegmentPx,
+            )
+            var x = 0f
+            for (i in 0 until widths.lastIndex) {
+                x += widths[i]
+                drawLine(
+                    color = separatorColor,
+                    start = Offset(x, 0f),
+                    end = Offset(x, size.height),
+                    strokeWidth = dividerStrokePx,
+                )
+            }
+        }
+    }
+}
+
+private fun computeRibbonSegmentWidthsPx(
+    fractions: List<Float>,
+    totalWidthPx: Int,
+    minWidthPx: Float,
+): IntArray {
+    val count = fractions.size
+    if (count == 0 || totalWidthPx <= 0) return IntArray(count)
+    val sanitized = FloatArray(count) { i -> fractions[i].coerceAtLeast(0f) }
+    val sum = sanitized.sum()
+    val raw = FloatArray(count) { i ->
+        if (sum > 0f) {
+            totalWidthPx * (sanitized[i] / sum)
+        } else {
+            totalWidthPx.toFloat() / count
+        }
+    }
+
+    if (totalWidthPx >= minWidthPx * count) {
+        val widestIdx = raw.indices.maxByOrNull { raw[it] } ?: 0
+        var deficit = 0f
+        for (i in raw.indices) {
+            if (i != widestIdx && raw[i] < minWidthPx) {
+                deficit += (minWidthPx - raw[i])
+                raw[i] = minWidthPx
+            }
+        }
+        raw[widestIdx] = (raw[widestIdx] - deficit).coerceAtLeast(minWidthPx)
+    }
+
+    val widths = IntArray(count)
+    var prevX = 0
+    var accum = 0f
+    for (i in 0 until count) {
+        accum += raw[i]
+        val nextX = if (i == count - 1) totalWidthPx else accum.roundToInt().coerceIn(prevX, totalWidthPx)
+        widths[i] = nextX - prevX
+        prevX = nextX
+    }
+    return widths
+}
+
+@Composable
+private fun SwissIndexTable(
+    rows: List<SwissCategoryIndexRow>,
+    restExpanded: Boolean,
+    amountColumnWidth: Dp,
+    onCategoryDrill: ((SwissCategoryDrill) -> Unit)?,
+    onToggleRest: () -> Unit,
+) {
+    val tokens = YunayuTheme.tokens
+    val percentColumnWidth = rememberPercentColumnWidth()
+    val trailingChevronWidth = rememberTrailingChevronWidth()
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        rows.forEachIndexed { index, row ->
+            val isRestRow = row.restCount > 0
+            val showSubRows = isRestRow && restExpanded && row.children.isNotEmpty()
+            val hasNextSibling = index < rows.lastIndex || showSubRows
+
+            if (isRestRow) {
+                SwissRestRow(
+                    row = row,
+                    expanded = restExpanded,
+                    amountColumnWidth = amountColumnWidth,
+                    percentColumnWidth = percentColumnWidth,
+                    trailingChevronWidth = trailingChevronWidth,
+                    onClick = onToggleRest,
+                )
+            } else {
+                SwissIndexRow(
+                    row = row,
+                    amountColumnWidth = amountColumnWidth,
+                    percentColumnWidth = percentColumnWidth,
+                    trailingChevronWidth = trailingChevronWidth,
+                    onClick = row.drill?.let { drill ->
+                        onCategoryDrill?.let { callback -> { callback(drill) } }
                     },
-                ),
+                )
+            }
+
+            if (hasNextSibling) {
+                HorizontalDivider(
+                    thickness = tokens.dimens.borderStructural,
+                    color = tokens.colors.dividerSoft,
+                )
+            }
+
+            if (showSubRows) {
+                row.children.forEachIndexed { childIndex, child ->
+                    SwissIndexSubRow(
+                        row = child,
+                        amountColumnWidth = amountColumnWidth,
+                        percentColumnWidth = percentColumnWidth,
+                        trailingChevronWidth = trailingChevronWidth,
+                        onClick = child.drill?.let { drill ->
+                            onCategoryDrill?.let { callback -> { callback(drill) } }
+                        },
+                    )
+                    if (childIndex < row.children.lastIndex || index < rows.lastIndex) {
+                        HorizontalDivider(
+                            thickness = tokens.dimens.borderStructural,
+                            color = tokens.colors.dividerSoft,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwissIndexRow(
+    row: SwissCategoryIndexRow,
+    amountColumnWidth: Dp,
+    percentColumnWidth: Dp,
+    trailingChevronWidth: Dp,
+    onClick: (() -> Unit)?,
+) {
+    SwissCategoryRowShell(
+        row = row,
+        baseBackground = YunayuTheme.tokens.colors.paperPure,
+        startPadding = 10.dp,
+        amountColumnWidth = amountColumnWidth,
+        percentColumnWidth = percentColumnWidth,
+        trailingChevronWidth = trailingChevronWidth,
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun SwissIndexSubRow(
+    row: SwissCategoryIndexRow,
+    amountColumnWidth: Dp,
+    percentColumnWidth: Dp,
+    trailingChevronWidth: Dp,
+    onClick: (() -> Unit)?,
+) {
+    SwissCategoryRowShell(
+        row = row,
+        baseBackground = YunayuTheme.tokens.colors.paperHeader,
+        startPadding = 22.dp,
+        amountColumnWidth = amountColumnWidth,
+        percentColumnWidth = percentColumnWidth,
+        trailingChevronWidth = trailingChevronWidth,
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun SwissCategoryRowShell(
+    row: SwissCategoryIndexRow,
+    baseBackground: Color,
+    startPadding: Dp,
+    amountColumnWidth: Dp,
+    percentColumnWidth: Dp,
+    trailingChevronWidth: Dp,
+    onClick: (() -> Unit)?,
+) {
+    val tokens = YunayuTheme.tokens
+    val isLargeFontScale = LocalDensity.current.fontScale > 1.3f
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val bgColor = if (isPressed) tokens.colors.surfaceMuted else baseBackground
+
+    val clickableModifier = if (onClick != null) {
+        Modifier.clickable(
+            interactionSource = interactionSource,
+            indication = LocalIndication.current,
+            onClick = onClick,
         )
+    } else {
+        Modifier
+    }
+
+    if (isLargeFontScale) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 64.dp)
+                .background(bgColor)
+                .then(clickableModifier)
+                .padding(start = startPadding, top = 6.dp, end = 10.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                CategorySwatch(tone = row.tone)
+                Text(
+                    text = row.rankText,
+                    style = tokens.typography.metaMono,
+                    color = tokens.colors.inkMuted,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.widthIn(min = 20.dp),
+                )
+                Text(
+                    text = row.label,
+                    style = tokens.typography.bodyStrong,
+                    color = tokens.colors.inkPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    modifier = Modifier.width(trailingChevronWidth),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (row.drill != null) {
+                        Text(
+                            text = "›",
+                            style = tokens.typography.bodyStrong,
+                            color = tokens.colors.inkMuted,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = row.amountText,
+                    style = tokens.typography.amountInline,
+                    color = tokens.colors.inkPrimary,
+                    maxLines = 1,
+                    softWrap = false,
+                    textAlign = TextAlign.End,
+                )
+                Text(
+                    text = "${row.percent}%",
+                    style = tokens.typography.metaMono,
+                    color = tokens.colors.inkSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.width(percentColumnWidth),
+                )
+                Spacer(Modifier.width(trailingChevronWidth))
+            }
+        }
+    } else {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .background(bgColor)
+                .then(clickableModifier)
+                .padding(start = startPadding, top = 6.dp, end = 10.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            CategorySwatch(tone = row.tone)
+            Text(
+                text = row.rankText,
+                style = tokens.typography.metaMono,
+                color = tokens.colors.inkMuted,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.widthIn(min = 20.dp),
+            )
+            Text(
+                text = row.label,
+                style = tokens.typography.bodyStrong,
+                color = tokens.colors.inkPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = row.amountText,
+                style = tokens.typography.amountInline,
+                color = tokens.colors.inkPrimary,
+                maxLines = 1,
+                softWrap = false,
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(amountColumnWidth),
+            )
+            Text(
+                text = "${row.percent}%",
+                style = tokens.typography.metaMono,
+                color = tokens.colors.inkSecondary,
+                maxLines = 1,
+                softWrap = false,
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(percentColumnWidth),
+            )
+            Box(
+                modifier = Modifier.width(trailingChevronWidth),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (row.drill != null) {
+                    Text(
+                        text = "›",
+                        style = tokens.typography.bodyStrong,
+                        color = tokens.colors.inkMuted,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwissRestRow(
+    row: SwissCategoryIndexRow,
+    expanded: Boolean,
+    amountColumnWidth: Dp,
+    percentColumnWidth: Dp,
+    trailingChevronWidth: Dp,
+    onClick: () -> Unit,
+) {
+    val tokens = YunayuTheme.tokens
+    val isLargeFontScale = LocalDensity.current.fontScale > 1.3f
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val bgColor = if (isPressed) tokens.colors.surfaceMuted else tokens.colors.paperPure
+    val hintText = if (expanded) "收起" else "展开 ${row.restCount} 项"
+    val chevronText = if (expanded) "▴" else "▾"
+    val stateDesc = if (expanded) "已展开" else "已折叠"
+
+    val rowModifier = Modifier
+        .fillMaxWidth()
+        .heightIn(min = if (isLargeFontScale) 64.dp else 48.dp)
+        .background(bgColor)
+        .semantics { stateDescription = stateDesc }
+        .clickable(
+            interactionSource = interactionSource,
+            indication = LocalIndication.current,
+            onClick = onClick,
+        )
+        .padding(horizontal = 10.dp, vertical = 6.dp)
+
+    if (isLargeFontScale) {
+        Column(
+            modifier = rowModifier,
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                CategorySwatch(tone = row.tone)
+                Spacer(Modifier.width(20.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = row.label,
+                        style = tokens.typography.bodyStrong,
+                        color = tokens.colors.inkPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = hintText,
+                        style = tokens.typography.metaMono,
+                        color = tokens.colors.inkSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Box(
+                    modifier = Modifier.width(trailingChevronWidth),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = chevronText,
+                        style = tokens.typography.metaMono,
+                        color = tokens.colors.inkSecondary,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = row.amountText,
+                    style = tokens.typography.amountInline,
+                    color = tokens.colors.inkPrimary,
+                    maxLines = 1,
+                    softWrap = false,
+                    textAlign = TextAlign.End,
+                )
+                Text(
+                    text = "${row.percent}%",
+                    style = tokens.typography.metaMono,
+                    color = tokens.colors.inkSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.width(percentColumnWidth),
+                )
+                Spacer(Modifier.width(trailingChevronWidth))
+            }
+        }
+    } else {
+        Row(
+            modifier = rowModifier,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            CategorySwatch(tone = row.tone)
+            Spacer(Modifier.width(20.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = row.label,
+                    style = tokens.typography.bodyStrong,
+                    color = tokens.colors.inkPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = hintText,
+                    style = tokens.typography.metaMono,
+                    color = tokens.colors.inkSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = row.amountText,
+                style = tokens.typography.amountInline,
+                color = tokens.colors.inkPrimary,
+                maxLines = 1,
+                softWrap = false,
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(amountColumnWidth),
+            )
+            Text(
+                text = "${row.percent}%",
+                style = tokens.typography.metaMono,
+                color = tokens.colors.inkSecondary,
+                maxLines = 1,
+                softWrap = false,
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(percentColumnWidth),
+            )
+            Box(
+                modifier = Modifier.width(trailingChevronWidth),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = chevronText,
+                    style = tokens.typography.metaMono,
+                    color = tokens.colors.inkSecondary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategorySwatch(tone: SwissShareTone) {
+    val tokens = YunayuTheme.tokens
+    val needsBorder = tone == SwissShareTone.RANK_4 || tone == SwissShareTone.REST
+    Box(
+        modifier = Modifier
+            .size(10.dp)
+            .background(swatchColorForTone(tone))
+            .then(
+                if (needsBorder) {
+                    Modifier.border(tokens.dimens.borderCard, tokens.colors.cardBorder)
+                } else {
+                    Modifier
+                },
+            ),
+    )
+}
+
+@Composable
+private fun swatchColorForTone(tone: SwissShareTone): Color {
+    val colors = YunayuTheme.tokens.colors
+    return when (tone) {
+        SwissShareTone.RANK_1 -> colors.inkPrimary
+        SwissShareTone.RANK_2 -> colors.inkSecondary
+        SwissShareTone.RANK_3 -> colors.chartMidGrey
+        SwissShareTone.RANK_4 -> colors.chartLightGrey
+        SwissShareTone.REST -> colors.chartTrack
+    }
+}
+
+@Composable
+private fun TopExpenseIndexTable(
+    title: String,
+    shareText: String,
+    rows: List<SwissTopExpenseRow>,
+    emptyText: String,
+    amountColumnWidth: Dp,
+    onTopExpenseClick: ((Int) -> Unit)?,
+) {
+    val tokens = YunayuTheme.tokens
+    val isLargeFontScale = LocalDensity.current.fontScale > 1.3f
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(tokens.colors.paperHeader)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            Text(
+                text = title,
+                style = tokens.typography.bodyStrong,
+                color = tokens.colors.inkPrimary,
+                modifier = Modifier.alignByBaseline(),
+            )
+            Text(
+                text = shareText,
+                style = tokens.typography.metaMono,
+                color = tokens.colors.inkMuted,
+                modifier = Modifier.alignByBaseline(),
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        if (rows.isEmpty()) {
+            SectionEmptyNote(
+                text = emptyText.ifEmpty { "本期没有支出记录" },
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(tokens.colors.paperPure, tokens.shapes.sharp)
+                    .border(tokens.dimens.borderStructural, tokens.colors.inkPrimary, tokens.shapes.sharp)
+                    .clip(tokens.shapes.sharp),
+            ) {
+                rows.forEachIndexed { index, item ->
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val isPressed by interactionSource.collectIsPressedAsState()
+                    val rowBg = if (isPressed) tokens.colors.surfaceMuted else tokens.colors.paperPure
+                    val rankText = String.format(java.util.Locale.US, "%02d", index + 1)
+                    val amountStyle = tokens.typography.bodyStrong.copy(
+                        fontWeight = FontWeight.Black,
+                        fontFeatureSettings = "tnum",
+                    )
+
+                    val rowModifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = if (isLargeFontScale) 64.dp else 48.dp)
+                        .background(rowBg)
+                        .let { m ->
+                            if (onTopExpenseClick != null) {
+                                m.clickable(
+                                    interactionSource = interactionSource,
+                                    indication = LocalIndication.current,
+                                    onClick = { onTopExpenseClick(index) },
+                                )
+                            } else {
+                                m
+                            }
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+
+                    if (isLargeFontScale) {
+                        Column(
+                            modifier = rowModifier,
+                            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = rankText,
+                                    style = tokens.typography.metaMono,
+                                    color = tokens.colors.inkMuted,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.width(20.dp),
+                                )
+                                Text(
+                                    text = item.title,
+                                    style = tokens.typography.bodyStrong,
+                                    color = tokens.colors.inkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = item.meta,
+                                    style = tokens.typography.metaMono,
+                                    color = tokens.colors.inkMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = item.amountText,
+                                    style = amountStyle,
+                                    color = tokens.colors.inkPrimary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    textAlign = TextAlign.End,
+                                )
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = rowModifier,
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = rankText,
+                                style = tokens.typography.metaMono,
+                                color = tokens.colors.inkMuted,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.width(20.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.title,
+                                    style = tokens.typography.bodyStrong,
+                                    color = tokens.colors.inkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = item.meta,
+                                    style = tokens.typography.metaMono,
+                                    color = tokens.colors.inkMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                text = item.amountText,
+                                style = amountStyle,
+                                color = tokens.colors.inkPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.width(amountColumnWidth),
+                            )
+                        }
+                    }
+                    if (index < rows.lastIndex) {
+                        HorizontalDivider(
+                            thickness = tokens.dimens.borderStructural,
+                            color = tokens.colors.dividerSoft,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionEmptyNote(text: String) {
+    val tokens = YunayuTheme.tokens
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .background(tokens.colors.paperPure, tokens.shapes.sharp)
+            .border(tokens.dimens.borderCard, tokens.colors.cardBorder, tokens.shapes.sharp)
+            .padding(horizontal = 10.dp, vertical = 12.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
         Text(
             text = text,
-            style = tokens.typography.metaMono,
-            color = tokens.colors.inkPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            style = tokens.typography.body,
+            color = tokens.colors.inkSecondary,
         )
+    }
+}
+
+@Composable
+private fun rememberAmountColumnWidth(texts: List<String>): Dp {
+    val tokens = YunayuTheme.tokens
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val style = tokens.typography.amountInline
+    return remember(texts, density, style) {
+        val maxPx = texts.maxOfOrNull { text ->
+            textMeasurer.measure(text = text, style = style).size.width
+        } ?: 0
+        with(density) { maxPx.toDp() }
+    }
+}
+
+@Composable
+private fun rememberPercentColumnWidth(): Dp {
+    val tokens = YunayuTheme.tokens
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val style = tokens.typography.metaMono
+    return remember(density, style) {
+        val px = textMeasurer.measure(text = "100%", style = style).size.width
+        with(density) { px.toDp() }
+    }
+}
+
+@Composable
+private fun rememberTrailingChevronWidth(): Dp {
+    val tokens = YunayuTheme.tokens
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val chevronStyle = tokens.typography.bodyStrong
+    val restChevronStyle = tokens.typography.metaMono
+    return remember(density, chevronStyle, restChevronStyle) {
+        val maxPx = maxOf(
+            textMeasurer.measure(text = "›", style = chevronStyle).size.width,
+            textMeasurer.measure(text = "▾", style = restChevronStyle).size.width,
+            textMeasurer.measure(text = "▴", style = restChevronStyle).size.width,
+        )
+        with(density) { maxPx.toDp() }.coerceAtLeast(12.dp)
     }
 }
 
@@ -557,6 +1379,7 @@ fun EmptyLedgerContent(
     onSetupBudgetClick: () -> Unit,
     onQuickAddClick: () -> Unit,
     modifier: Modifier = Modifier,
+    emptyTitle: String = "还没有本月流水",
     periodSwitcher: (@Composable () -> Unit)? = null,
     isDarkTheme: Boolean = false,
     onToggleTheme: () -> Unit = {},
@@ -602,7 +1425,7 @@ fun EmptyLedgerContent(
                     )
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "还没有本月流水",
+                        text = emptyTitle,
                         style = tokens.typography.tileTitle.copy(fontSize = 20.sp),
                         color = tokens.colors.inkPrimary,
                     )
