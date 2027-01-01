@@ -112,7 +112,12 @@ internal fun StreamRoute(
 
     val extraSummary = buildList {
         if (uiState.timeRange != TimeFilter.ALL && uiState.timeRange != TimeFilter.THIS_MONTH) {
-            add(timeFilterLabel(uiState.timeRange))
+            val window = uiState.customWindow
+            if (uiState.timeRange == TimeFilter.CUSTOM && window != null) {
+                add(customWindowLabel(window.first, window.second))
+            } else {
+                add(timeFilterLabel(uiState.timeRange))
+            }
         }
         when (val af = uiState.accountFilter) {
             AccountFilter.All -> Unit
@@ -482,6 +487,17 @@ private fun formatStreamDate(date: LocalDate): String {
     val dd = date.dayOfMonth.toString().padStart(2, '0')
     val wk = WEEKDAY_LABELS[date.dayOfWeek.value - 1]
     return "$mm.$dd $wk"
+}
+
+private fun customWindowLabel(startMs: Long, endMs: Long): String {
+    val start = localDateOf(startMs)
+    val endInclusive = localDateOf((endMs - 1L).coerceAtLeast(startMs))
+    val fmt: (LocalDate) -> String = { d ->
+        val mm = d.monthValue.toString().padStart(2, '0')
+        val dd = d.dayOfMonth.toString().padStart(2, '0')
+        "$mm.$dd"
+    }
+    return if (start == endInclusive) fmt(start) else "${fmt(start)}–${fmt(endInclusive)}"
 }
 
 private fun timeFilterLabel(filter: TimeFilter): String = when (filter) {

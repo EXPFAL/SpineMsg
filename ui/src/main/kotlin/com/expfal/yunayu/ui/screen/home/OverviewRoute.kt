@@ -11,6 +11,7 @@ import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.ui.component.SwissNavDestination
 import com.expfal.yunayu.ui.screen.budget.MonthlyBudgetUiState
 import com.expfal.yunayu.ui.screen.budget.MonthlyBudgetViewModel
+import com.expfal.yunayu.ui.screen.stream.StreamDrillRequest
 import com.expfal.yunayu.ui.util.formatCents
 import com.expfal.yunayu.ui.util.localDateOf
 import java.time.DayOfWeek
@@ -79,13 +80,18 @@ internal fun mapToOverviewUiState(
     val weekDaysLeft = (ChronoUnit.DAYS.between(today, weekEnd).toInt() + 1).coerceAtLeast(1)
 
     // 7 天日节奏柱图（基于本周实际支出）
+    val weekStartMs = weekStart.atStartOfDay(zoneId).toInstant().toEpochMilli()
+    val weekEndMs = weekStart.plusDays(7).atStartOfDay(zoneId).toInstant().toEpochMilli()
     val dailyTotals = LongArray(7)
+    val dailyCounts = IntArray(7)
     weekExpenses.forEach { tx ->
         val idx = (localDateOf(tx.occurredAt, zoneId).dayOfWeek.value - 1).coerceIn(0, 6)
         dailyTotals[idx] += tx.amountCents
+        dailyCounts[idx] += 1
     }
     val maxDayCents = dailyTotals.maxOrNull()?.coerceAtLeast(1L) ?: 1L
     val dailyBars = (0 until 7).map { idx ->
+        val dayDate = weekStart.plusDays(idx.toLong())
         val dayCents = dailyTotals[idx]
         val isToday = idx == todayDayIdx
         val height = if (dayCents > 0L) {
@@ -93,11 +99,19 @@ internal fun mapToOverviewUiState(
         } else {
             0.04f
         }
+        val mm = dayDate.monthValue.toString().padStart(2, '0')
+        val dd = dayDate.dayOfMonth.toString().padStart(2, '0')
         DailyRhythmBar(
             heightFraction = height,
             isActive = dayCents > 0L && !isToday,
             isToday = isToday,
             isOverBudget = isToday && isOverBudget,
+            dayLabel = if (isToday) "今日" else "周${WEEKDAY_CN[idx]}",
+            dateLabel = "$mm.$dd",
+            amountText = if (dayCents > 0L) "¥${formatCents(dayCents)}" else "—",
+            expenseCount = dailyCounts[idx],
+            startMs = dayDate.atStartOfDay(zoneId).toInstant().toEpochMilli(),
+            endMs = dayDate.plusDays(1).atStartOfDay(zoneId).toInstant().toEpochMilli(),
         )
     }
 
@@ -155,6 +169,8 @@ internal fun mapToOverviewUiState(
         budgetConfigured = budgetConfigured,
         showBackupReminder = homeState.showBackupReminder,
         todayDayLabel = WEEKDAY_CN[todayDayIdx],
+        weekStartMs = weekStartMs,
+        weekEndMs = weekEndMs,
     )
 }
 
@@ -169,6 +185,8 @@ internal fun OverviewRoute(
     onSetupBudget: () -> Unit,
     onEditTransaction: (Long) -> Unit,
     onOpenBackup: () -> Unit,
+    onDrillToStream: (StreamDrillRequest) -> Unit,
+    onOpenWeeklyReport: () -> Unit,
     embeddedInSpine: Boolean = false,
 ) {
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
@@ -192,6 +210,44 @@ internal fun OverviewRoute(
         },
         onToggleFunds = { fundsExpanded = !fundsExpanded },
         onHeroClick = onSetupBudget,
+        onDailyBarClick = { bar ->
+            if (bar.endMs > bar.startMs) {
+                onDrillToStream(
+                    StreamDrillRequest(
+                        startMs = bar.startMs,
+                        endMs = bar.endMs,
+                        typeFilter = TransactionType.EXPENSE,
+                    ),
+                )
+            }
+        },
+        onOpenWeeklyReport = onOpenWeeklyReport,
+        onIncomeClick = {
+            if (uiState.weekEndMs > uiState.weekStartMs) {
+                onDrillToStream(
+                    StreamDrillRequest(
+                        startMs = uiState.weekStartMs,
+                        endMs = uiState.weekEndMs,
+                        typeFilter = TransactionType.INCOME,
+                    ),
+                )
+            } else {
+                onNavSelect(SwissNavDestination.STREAM)
+            }
+        },
+        onFooterSummaryClick = {
+            if (uiState.weekEndMs > uiState.weekStartMs) {
+                onDrillToStream(
+                    StreamDrillRequest(
+                        startMs = uiState.weekStartMs,
+                        endMs = uiState.weekEndMs,
+                        typeFilter = null,
+                    ),
+                )
+            } else {
+                onNavSelect(SwissNavDestination.STREAM)
+            }
+        },
         onOpenBackup = onOpenBackup,
         onDismissBackup = homeViewModel::dismissBackupReminder,
         isDarkTheme = isDarkTheme,

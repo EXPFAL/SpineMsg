@@ -190,6 +190,14 @@ fun HomeScreen(
                         onSetupBudget = { showBudgetSetup = true },
                         onEditTransaction = { id -> editingTransactionId = id },
                         onOpenBackup = { activeDestination = SwissNavDestination.BACKUP },
+                        onDrillToStream = { req ->
+                            streamDrillRequest = req
+                            activeDestination = SwissNavDestination.STREAM
+                        },
+                        onOpenWeeklyReport = {
+                            reportViewModel.openThisWeek()
+                            activeDestination = SwissNavDestination.REPORT
+                        },
                         embeddedInSpine = true,
                     )
                     SwissNavDestination.STREAM -> StreamRoute(

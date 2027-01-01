@@ -117,4 +117,121 @@ class OverviewMapperTest {
         assertEquals("¥0.00 · 0 笔", result.weeklyExpenseSummary)
         assertNotNull(result.weekCode)
     }
+
+    @Test
+    fun `planSecondaryWeightRows stacks skewed weights instead of squeezing smaller tile`() {
+        val blocks = listOf(
+            ExpenseWeightBlock("晚餐 KFC", "32%", "-¥89.70", 0.32f, weightRatio = 32f),
+            ExpenseWeightBlock("追放 月卡", "11%", "-¥30.00", 0.11f, weightRatio = 12f),
+            ExpenseWeightBlock("午餐 青椒肉丝盖饭", "6%", "-¥16.00", 0.06f, weightRatio = 6f),
+        )
+
+        val rows = planSecondaryWeightRows(blocks, availableWidthDp = 300f, fontScale = 1f)
+
+        assertEquals(3, rows.size)
+        val first = rows[0] as ExpenseWeightRow.Full
+        val second = rows[1] as ExpenseWeightRow.Full
+        val third = rows[2] as ExpenseWeightRow.Full
+        assertEquals("晚餐 KFC", first.block.title)
+        assertTrue(first.emphasized)
+        assertEquals("追放 月卡", second.block.title)
+        assertFalse(second.emphasized)
+        assertEquals("午餐 青椒肉丝盖饭", third.block.title)
+        assertFalse(third.emphasized)
+    }
+
+    @Test
+    fun `planSecondaryWeightRows pairs balanced short-title weights`() {
+        val blocks = listOf(
+            ExpenseWeightBlock("咖啡", "17%", "-¥30.00", 0.17f, weightRatio = 17f),
+            ExpenseWeightBlock("食堂午餐", "10%", "-¥18.50", 0.10f, weightRatio = 12f),
+            ExpenseWeightBlock("地铁通勤", "2%", "-¥4.00", 0.06f, weightRatio = 2f),
+        )
+
+        val rows = planSecondaryWeightRows(blocks, availableWidthDp = 296f, fontScale = 1f)
+
+        assertEquals(2, rows.size)
+        val pair = rows[0] as ExpenseWeightRow.Pair
+        assertEquals("咖啡", pair.left.title)
+        assertEquals("食堂午餐", pair.right.title)
+        assertTrue(pair.leftWeight in 0.42f..0.62f)
+        assertEquals(1f, pair.leftWeight + pair.rightWeight, 0.0001f)
+        val last = rows[1] as ExpenseWeightRow.Full
+        assertEquals("地铁通勤", last.block.title)
+        assertFalse(last.emphasized)
+    }
+
+    @Test
+    fun `planSecondaryWeightRows stacks balanced weights when titles are too long`() {
+        val blocks = listOf(
+            ExpenseWeightBlock("很长的一笔聚餐费用记录", "25%", "-¥125.00", 0.25f, weightRatio = 25f),
+            ExpenseWeightBlock("追放 月卡", "22%", "-¥110.00", 0.22f, weightRatio = 22f),
+        )
+
+        val rows = planSecondaryWeightRows(blocks, availableWidthDp = 296f, fontScale = 1f)
+
+        assertEquals(2, rows.size)
+        assertTrue(rows.all { it is ExpenseWeightRow.Full })
+        assertTrue((rows[0] as ExpenseWeightRow.Full).emphasized)
+        assertTrue((rows[1] as ExpenseWeightRow.Full).emphasized)
+    }
+
+    @Test
+    fun `planSecondaryWeightRows falls back to stacked rows under large fontScale`() {
+        val blocks = listOf(
+            ExpenseWeightBlock("咖啡", "17%", "-¥30.00", 0.17f, weightRatio = 17f),
+            ExpenseWeightBlock("食堂午餐", "10%", "-¥18.50", 0.10f, weightRatio = 12f),
+        )
+
+        val rows = planSecondaryWeightRows(blocks, availableWidthDp = 296f, fontScale = 1.5f)
+
+        assertEquals(2, rows.size)
+        assertTrue(rows.all { it is ExpenseWeightRow.Full })
+    }
+
+    @Test
+    fun `populates week window and daily rhythm drill-down metadata`() {
+        val wednesday = thursday.minusDays(1)
+        val homeState = HomeUiState(
+            loading = false,
+            accountsReady = true,
+            heldCents = 100_000L,
+            recent = listOf(
+                RecentTransaction(1L, 12_800L, TransactionType.EXPENSE, "餐饮", millis(wednesday), "午餐"),
+                RecentTransaction(2L, 3_000L, TransactionType.EXPENSE, "饮品", millis(thursday), "咖啡"),
+                RecentTransaction(3L, 2_000L, TransactionType.EXPENSE, "交通", millis(thursday), "地铁"),
+            ),
+        )
+        val budgetState = MonthlyBudgetUiState(loading = false, budgetCents = 0L, snapshot = null)
+
+        val result = mapToOverviewUiState(homeState, budgetState, fundsExpanded = false, today = thursday, zoneId = zone)
+
+        val monday = LocalDate.of(2026, 12, 28)
+        assertEquals(monday.atStartOfDay(zone).toInstant().toEpochMilli(), result.weekStartMs)
+        assertEquals(monday.plusDays(7).atStartOfDay(zone).toInstant().toEpochMilli(), result.weekEndMs)
+        assertEquals(7, result.dailyBars.size)
+
+        val monBar = result.dailyBars[0]
+        assertEquals("周一", monBar.dayLabel)
+        assertEquals("12.28", monBar.dateLabel)
+        assertEquals("—", monBar.amountText)
+        assertEquals(0, monBar.expenseCount)
+
+        val wedBar = result.dailyBars[2]
+        assertEquals("周三", wedBar.dayLabel)
+        assertEquals("12.30", wedBar.dateLabel)
+        assertEquals("¥128.00", wedBar.amountText)
+        assertEquals(1, wedBar.expenseCount)
+        assertEquals(wednesday.atStartOfDay(zone).toInstant().toEpochMilli(), wedBar.startMs)
+        assertEquals(wednesday.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(), wedBar.endMs)
+
+        val thuBar = result.dailyBars[3]
+        assertEquals("今日", thuBar.dayLabel)
+        assertEquals("12.31", thuBar.dateLabel)
+        assertEquals("¥50.00", thuBar.amountText)
+        assertEquals(2, thuBar.expenseCount)
+        assertTrue(thuBar.isToday)
+        assertEquals(thursday.atStartOfDay(zone).toInstant().toEpochMilli(), thuBar.startMs)
+        assertEquals(thursday.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(), thuBar.endMs)
+    }
 }

@@ -114,6 +114,34 @@ fun OverviewOverBudgetPreview() {
 
 @Preview(widthDp = 372, heightDp = 760, showBackground = true)
 @Composable
+fun OverviewSkewedWeightsPreview() {
+    val skewed = sampleNormalOverviewState().copy(
+        weekCode = "W53",
+        heroInt = "221",
+        heroDecimal = ".51",
+        monthRemainingOrOverBadge = "月剩 ¥2,569.00",
+        weeklyExpenseSummary = "¥277.70 · 5 笔",
+        dominantBlock = ExpenseWeightBlock("订阅：Google AI Pro", "49%", "-¥135.00", 0.49f, weightRatio = 49f),
+        secondaryLeftBlock = ExpenseWeightBlock("晚餐 KFC", "32%", "-¥89.70", 0.32f, weightRatio = 32f),
+        secondaryRightBlock = ExpenseWeightBlock("追放 月卡", "11%", "-¥30.00", 0.11f, weightRatio = 12f),
+        slimRowBlock = ExpenseWeightBlock("午餐 青椒肉丝盖饭", "6%", "-¥16.00", 0.06f, weightRatio = 6f),
+        weeklyIncomeAmount = "+¥3.31",
+        footerLeftText = "本周共计 6 笔收支",
+        footerRightNetText = "净 -¥274.39",
+        heldTotalText = "¥607.31",
+    )
+    YunayuTheme(darkTheme = false) {
+        OverviewContent(
+            state = skewed,
+            onNavSelect = {},
+            onBlockClick = {},
+            onToggleFunds = {},
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 760, showBackground = true)
+@Composable
 fun OverviewGrayscalePreview() {
     val grayFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
     YunayuTheme(darkTheme = false) {
