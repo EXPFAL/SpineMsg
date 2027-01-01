@@ -8,7 +8,6 @@ import com.expfal.yunayu.ui.screen.budget.MonthlyBudgetUiState
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.time.LocalDate
@@ -61,9 +60,10 @@ class OverviewMapperTest {
         assertEquals("442", result.heroInt)
         assertEquals(".00", result.heroDecimal)
         assertEquals("¥158.00 · 2 笔", result.weeklyExpenseSummary)
-        assertEquals("聚餐火锅", result.dominantBlock?.title)
-        assertEquals("咖啡", result.secondaryLeftBlock?.title)
-        assertNull(result.secondaryRightBlock)
+        assertEquals("聚餐火锅", result.weightBlocks.getOrNull(0)?.title)
+        assertEquals("咖啡", result.weightBlocks.getOrNull(1)?.title)
+        assertEquals(2, result.weightBlocks.size)
+        assertEquals(12_800f / 15_800f, result.weightBlocks[0].shareFraction, 0.0001f)
         assertEquals("+¥120.00", result.weeklyIncomeAmount)
         assertEquals("¥4,820.50", result.heldTotalText)
         assertEquals("四", result.todayDayLabel)
@@ -113,80 +113,117 @@ class OverviewMapperTest {
 
         assertFalse(result.budgetConfigured)
         assertFalse(result.isOverBudget)
-        assertNull(result.dominantBlock)
+        assertTrue(result.weightBlocks.isEmpty())
         assertEquals("¥0.00 · 0 笔", result.weeklyExpenseSummary)
         assertNotNull(result.weekCode)
     }
 
     @Test
-    fun `planSecondaryWeightRows stacks skewed weights instead of squeezing smaller tile`() {
-        val blocks = listOf(
-            ExpenseWeightBlock("晚餐 KFC", "32%", "-¥89.70", 0.32f, weightRatio = 32f),
-            ExpenseWeightBlock("追放 月卡", "11%", "-¥30.00", 0.11f, weightRatio = 12f),
-            ExpenseWeightBlock("午餐 青椒肉丝盖饭", "6%", "-¥16.00", 0.06f, weightRatio = 6f),
-        )
-
-        val rows = planSecondaryWeightRows(blocks, availableWidthDp = 300f, fontScale = 1f)
-
-        assertEquals(3, rows.size)
-        val first = rows[0] as ExpenseWeightRow.Full
-        val second = rows[1] as ExpenseWeightRow.Full
-        val third = rows[2] as ExpenseWeightRow.Full
-        assertEquals("晚餐 KFC", first.block.title)
-        assertTrue(first.emphasized)
-        assertEquals("追放 月卡", second.block.title)
-        assertFalse(second.emphasized)
-        assertEquals("午餐 青椒肉丝盖饭", third.block.title)
-        assertFalse(third.emphasized)
+    fun `planMondrianMosaic returns Empty for no blocks`() {
+        val plan = planMondrianMosaic(emptyList(), canvasWidthDp = 284f)
+        assertEquals(MondrianMode.Empty, plan.mode)
     }
 
     @Test
-    fun `planSecondaryWeightRows pairs balanced short-title weights`() {
-        val blocks = listOf(
-            ExpenseWeightBlock("咖啡", "17%", "-¥30.00", 0.17f, weightRatio = 17f),
-            ExpenseWeightBlock("食堂午餐", "10%", "-¥18.50", 0.10f, weightRatio = 12f),
-            ExpenseWeightBlock("地铁通勤", "2%", "-¥4.00", 0.06f, weightRatio = 2f),
-        )
-
-        val rows = planSecondaryWeightRows(blocks, availableWidthDp = 296f, fontScale = 1f)
-
-        assertEquals(2, rows.size)
-        val pair = rows[0] as ExpenseWeightRow.Pair
-        assertEquals("咖啡", pair.left.title)
-        assertEquals("食堂午餐", pair.right.title)
-        assertTrue(pair.leftWeight in 0.42f..0.62f)
-        assertEquals(1f, pair.leftWeight + pair.rightWeight, 0.0001f)
-        val last = rows[1] as ExpenseWeightRow.Full
-        assertEquals("地铁通勤", last.block.title)
-        assertFalse(last.emphasized)
+    fun `planMondrianMosaic returns Single for one block`() {
+        val plan = planMondrianMosaic(listOf(1.0f), canvasWidthDp = 284f)
+        assertEquals(MondrianMode.Single, plan.mode)
+        assertEquals(144f, plan.canvasHeightDp, 0.1f)
     }
 
     @Test
-    fun `planSecondaryWeightRows stacks balanced weights when titles are too long`() {
-        val blocks = listOf(
-            ExpenseWeightBlock("很长的一笔聚餐费用记录", "25%", "-¥125.00", 0.25f, weightRatio = 25f),
-            ExpenseWeightBlock("追放 月卡", "22%", "-¥110.00", 0.22f, weightRatio = 22f),
-        )
-
-        val rows = planSecondaryWeightRows(blocks, availableWidthDp = 296f, fontScale = 1f)
-
-        assertEquals(2, rows.size)
-        assertTrue(rows.all { it is ExpenseWeightRow.Full })
-        assertTrue((rows[0] as ExpenseWeightRow.Full).emphasized)
-        assertTrue((rows[1] as ExpenseWeightRow.Full).emphasized)
+    fun `planMondrianMosaic keeps right column at least 112dp for 80-20 pair`() {
+        val plan = planMondrianMosaic(listOf(0.80f, 0.20f), canvasWidthDp = 284f)
+        assertEquals(MondrianMode.Pair, plan.mode)
+        assertEquals(112f, plan.rightWidthDp, 0.1f)
+        assertEquals(169f, plan.leftWidthDp, 0.1f)
     }
 
     @Test
-    fun `planSecondaryWeightRows falls back to stacked rows under large fontScale`() {
-        val blocks = listOf(
-            ExpenseWeightBlock("咖啡", "17%", "-¥30.00", 0.17f, weightRatio = 17f),
-            ExpenseWeightBlock("食堂午餐", "10%", "-¥18.50", 0.10f, weightRatio = 12f),
+    fun `planMondrianMosaic splits 55-45 pair by share`() {
+        val plan = planMondrianMosaic(listOf(0.55f, 0.45f), canvasWidthDp = 284f)
+        assertEquals(MondrianMode.Pair, plan.mode)
+        assertEquals(126.45f, plan.rightWidthDp, 0.1f)
+        assertEquals(154.55f, plan.leftWidthDp, 0.1f)
+    }
+
+    @Test
+    fun `planMondrianMosaic stacks two right tiles for three blocks`() {
+        val plan = planMondrianMosaic(listOf(0.60f, 0.25f, 0.15f), canvasWidthDp = 284f)
+        assertEquals(MondrianMode.Triple, plan.mode)
+        assertEquals(208f, plan.canvasHeightDp, 0.1f)
+        assertEquals(2, plan.rightStackHeightsDp.size)
+        assertEquals(206f, plan.rightStackHeightsDp.sum() + 1f, 0.1f)
+    }
+
+    @Test
+    fun `planMondrianMosaic uses Column for 72-16-8-4`() {
+        val plan = planMondrianMosaic(listOf(0.72f, 0.16f, 0.08f, 0.04f), canvasWidthDp = 284f)
+        assertEquals(MondrianMode.Column, plan.mode)
+        assertEquals(3, plan.rightStackHeightsDp.size)
+        assertEquals(125.3f, plan.rightStackHeightsDp[0], 0.1f)
+        assertEquals(62.7f, plan.rightStackHeightsDp[1], 0.1f)
+        assertEquals(48.0f, plan.rightStackHeightsDp[2], 0.1f)
+    }
+
+    @Test
+    fun `planMondrianMosaic uses Column for 40-25-20-15`() {
+        val plan = planMondrianMosaic(listOf(0.40f, 0.25f, 0.20f, 0.15f), canvasWidthDp = 284f)
+        assertEquals(MondrianMode.Column, plan.mode)
+    }
+
+    @Test
+    fun `planMondrianMosaic uses Stagger for 34-28-20-18`() {
+        val plan = planMondrianMosaic(listOf(0.34f, 0.28f, 0.20f, 0.18f), canvasWidthDp = 284f)
+        assertEquals(MondrianMode.Stagger, plan.mode)
+    }
+
+    @Test
+    fun `planMondrianMosaic uses Stagger for 28-26-24-22`() {
+        val plan = planMondrianMosaic(listOf(0.28f, 0.26f, 0.24f, 0.22f), canvasWidthDp = 284f)
+        assertEquals(MondrianMode.Stagger, plan.mode)
+        assertEquals(163.0f, plan.leftWidthDp, 0.1f)
+        assertEquals(118.0f, plan.bottomLeftWidthDp, 0.1f)
+    }
+
+    @Test
+    fun `planMondrianMosaic treats exact thresholds as Column`() {
+        val atFirstThreshold = planMondrianMosaic(listOf(0.35f, 0.28f, 0.20f, 0.17f), canvasWidthDp = 284f)
+        assertEquals(MondrianMode.Column, atFirstThreshold.mode)
+
+        val atDiffThreshold = planMondrianMosaic(listOf(0.34f, 0.26f, 0.22f, 0.18f), canvasWidthDp = 284f)
+        assertEquals(MondrianMode.Column, atDiffThreshold.mode)
+    }
+
+    @Test
+    fun `allocateWithMin never returns below minimum and preserves total`() {
+        val total = 236f
+        val min = 48f
+        val allocated = allocateWithMin(listOf(0.80f, 0.02f, 0.01f), totalDp = total, minDp = min)
+        assertEquals(3, allocated.size)
+        assertTrue(allocated.all { it + 0.001f >= min })
+        assertEquals(total, allocated.sum(), 0.1f)
+    }
+
+    @Test
+    fun `mapToOverviewUiState stores unclamped shareFraction for tiny expense`() {
+        val homeState = HomeUiState(
+            loading = false,
+            accountsReady = true,
+            heldCents = 100_000L,
+            recent = listOf(
+                RecentTransaction(1L, 9_800L, TransactionType.EXPENSE, "餐饮", millis(thursday), "聚餐"),
+                RecentTransaction(2L, 200L, TransactionType.EXPENSE, "交通", millis(thursday), "公交"),
+            ),
         )
+        val budgetState = MonthlyBudgetUiState(loading = false, budgetCents = 0L, snapshot = null)
 
-        val rows = planSecondaryWeightRows(blocks, availableWidthDp = 296f, fontScale = 1.5f)
+        val result = mapToOverviewUiState(homeState, budgetState, fundsExpanded = false, today = thursday, zoneId = zone)
 
-        assertEquals(2, rows.size)
-        assertTrue(rows.all { it is ExpenseWeightRow.Full })
+        assertEquals(2, result.weightBlocks.size)
+        val tiny = result.weightBlocks[1]
+        assertTrue(tiny.shareFraction < 0.05f)
+        assertEquals(200f / 10_000f, tiny.shareFraction, 0.0001f)
     }
 
     @Test
