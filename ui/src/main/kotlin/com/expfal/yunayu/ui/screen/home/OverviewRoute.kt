@@ -128,6 +128,7 @@ internal fun mapToOverviewUiState(
             barFraction = (tx.amountCents.toFloat() / denom).coerceIn(0.05f, 1f),
             weightRatio = pct.coerceAtLeast(12).toFloat(),
             transactionId = tx.id,
+            shareFraction = (tx.amountCents.toFloat() / denom).coerceIn(0f, 1f),
         )
     }
 
@@ -155,10 +156,7 @@ internal fun mapToOverviewUiState(
         remainingDaysText = "剩 $weekDaysLeft 天",
         dailyBars = dailyBars,
         weeklyExpenseSummary = "¥${formatCents(weekExpenseCents)} · ${weekExpenses.size} 笔",
-        dominantBlock = blocks.getOrNull(0),
-        secondaryLeftBlock = blocks.getOrNull(1),
-        secondaryRightBlock = blocks.getOrNull(2),
-        slimRowBlock = blocks.getOrNull(3),
+        weightBlocks = blocks,
         weeklyIncomeLabel = "本周收入 · ${weekIncomes.size} 笔",
         weeklyIncomeAmount = "+¥${formatCents(weekIncomeCents)}",
         footerLeftText = "本周共计 ${weekTx.size} 笔收支",

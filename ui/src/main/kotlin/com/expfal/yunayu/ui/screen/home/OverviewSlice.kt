@@ -36,12 +36,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.expfal.yunayu.ui.component.SwissNavDestination
@@ -72,82 +77,173 @@ data class ExpenseWeightBlock(
     val weightRatio: Float = 1f,
     val detailMeta: String = "",
     val transactionId: Long? = null,
+    val shareFraction: Float = barFraction,
 )
 
-/** 自适应次级支出权重行布局结果。 */
-internal sealed interface ExpenseWeightRow {
-    data class Pair(
-        val left: ExpenseWeightBlock,
-        val right: ExpenseWeightBlock,
-        val leftWeight: Float,
-        val rightWeight: Float,
-    ) : ExpenseWeightRow
+/** 蒙德里安通高切割布局状态。 */
+internal enum class MondrianMode { Empty, Single, Pair, Triple, Column, Stagger }
 
-    data class Full(
-        val block: ExpenseWeightBlock,
-        val emphasized: Boolean,
-    ) : ExpenseWeightRow
-}
+/** 蒙德里安通高切割几何规划结果。 */
+internal data class MondrianPlan(
+    val mode: MondrianMode,
+    val canvasHeightDp: Float,
+    /** Pair / Triple / Column：左碑宽。Stagger：上排左格宽。 */
+    val leftWidthDp: Float = 0f,
+    /** Pair / Triple / Column：右列宽。Stagger：上排右格宽。 */
+    val rightWidthDp: Float = 0f,
+    /** Stagger：下排左格宽（放 04）。 */
+    val bottomLeftWidthDp: Float = 0f,
+    /** Stagger：下排右格宽（放 03）。 */
+    val bottomRightWidthDp: Float = 0f,
+    /** Triple / Column：右列各段高度，顺序与 blocks[1..] 一致。 */
+    val rightStackHeightsDp: List<Float> = emptyList(),
+    val topRowHeightDp: Float = 0f,
+    val bottomRowHeightDp: Float = 0f,
+)
 
-/** 估算并列小卡完整展示标题、百分比与金额所需的最小宽度（dp）。 */
-internal fun estimateWeightTileMinWidthDp(
-    block: ExpenseWeightBlock,
-    fontScale: Float = 1f,
-): Float {
-    val scale = fontScale.coerceAtLeast(1f)
-    val titleUnits = block.title.sumOf { ch ->
-        if (ch.code >= 0x2E80) 14.5 else 8.0
-    }.toFloat()
-    val titleWidth = titleUnits * scale
-    val topRowWidth = 24f + titleWidth + 6f + block.percentText.length * 8.0f * scale + 8f
-    val bottomRowWidth = 24f + block.amountText.length * 9.5f * scale + 8f
-    return maxOf(topRowWidth, bottomRowWidth, 108f)
-}
+/** 蒙德里安格内三级信息密度档位。 */
+internal enum class MosaicDensity { Hero, Standard, Compact }
 
-/** 按权重均衡度、可用宽度、标题长度与字体缩放自适应规划次级支出行。 */
-internal fun planSecondaryWeightRows(
-    blocks: List<ExpenseWeightBlock>,
-    availableWidthDp: Float,
-    fontScale: Float = 1f,
-    gapDp: Float = 8f,
-): List<ExpenseWeightRow> {
-    if (blocks.isEmpty()) return emptyList()
-    val rows = mutableListOf<ExpenseWeightRow>()
-    val usable = (availableWidthDp - gapDp).coerceAtLeast(1f)
-    var i = 0
-    while (i < blocks.size) {
-        val current = blocks[i]
-        val next = blocks.getOrNull(i + 1)
-        if (next != null) {
-            val aRatio = current.barFraction.coerceAtLeast(0.01f)
-            val bRatio = next.barFraction.coerceAtLeast(0.01f)
-            val ratio = maxOf(aRatio, bRatio) / minOf(aRatio, bRatio)
-            val minA = estimateWeightTileMinWidthDp(current, fontScale)
-            val minB = estimateWeightTileMinWidthDp(next, fontScale)
-            if (ratio <= 1.8f && minA + minB <= usable) {
-                val rawLeft = aRatio / (aRatio + bRatio)
-                val minLeft = (minA / usable).coerceAtLeast(0.42f)
-                val maxLeft = (1f - minB / usable).coerceAtMost(0.62f)
-                if (minLeft <= maxLeft) {
-                    val leftWeight = rawLeft.coerceIn(minLeft, maxLeft)
-                    rows += ExpenseWeightRow.Pair(
-                        left = current,
-                        right = next,
-                        leftWeight = leftWeight,
-                        rightWeight = 1f - leftWeight,
-                    )
-                    i += 2
-                    continue
-                }
+internal const val MOSAIC_MIN_COLUMN_DP = 112f
+internal const val MOSAIC_MIN_CELL_HEIGHT_DP = 48f
+
+/** 将 [totalDp] 按 [weights] 比例分配，保证每项不低于 [minDp] 且总和守恒。 */
+internal fun allocateWithMin(
+    weights: List<Float>,
+    totalDp: Float,
+    minDp: Float,
+): List<Float> {
+    val n = weights.size
+    if (n == 0) return emptyList()
+    require(totalDp + 0.01f >= n * minDp) { "totalDp too small for minimums" }
+    val result = FloatArray(n)
+    val locked = BooleanArray(n)
+    while (true) {
+        val free = (0 until n).filter { !locked[it] }
+        val lockedSum = (0 until n).filter { locked[it] }.sumOf { result[it].toDouble() }.toFloat()
+        val remain = totalDp - lockedSum
+        val wSum = free.sumOf { weights[it].coerceAtLeast(0f).toDouble() }.toFloat()
+        var changed = false
+        val raw = FloatArray(n)
+        for (i in free) {
+            raw[i] = if (wSum <= 0f) {
+                remain / free.size
+            } else {
+                remain * weights[i].coerceAtLeast(0f) / wSum
+            }
+            if (raw[i] < minDp) {
+                result[i] = minDp
+                locked[i] = true
+                changed = true
             }
         }
-        rows += ExpenseWeightRow.Full(
-            block = current,
-            emphasized = i == 0 || current.barFraction >= 0.22f,
-        )
-        i += 1
+        if (!changed) {
+            for (i in free) result[i] = raw[i]
+            break
+        }
     }
-    return rows
+    return result.toList()
+}
+
+/** 根据已降序排列的支出占比 [shares] 与画布宽度规划蒙德里安几何。 */
+internal fun planMondrianMosaic(
+    shares: List<Float>,
+    canvasWidthDp: Float,
+    fontScale: Float = 1f,
+): MondrianPlan {
+    if (shares.isEmpty()) {
+        return MondrianPlan(mode = MondrianMode.Empty, canvasHeightDp = 0f)
+    }
+    val scale = fontScale.coerceAtLeast(1f)
+    val innerW = (canvasWidthDp - 2f).coerceAtLeast(0f)
+    val splitW = (innerW - 1f).coerceAtLeast(0f)
+
+    return when (shares.size) {
+        1 -> MondrianPlan(
+            mode = MondrianMode.Single,
+            canvasHeightDp = 144f * scale,
+            leftWidthDp = innerW,
+        )
+        2 -> {
+            val right = maxOf(MOSAIC_MIN_COLUMN_DP, splitW * shares[1])
+            val left = (splitW - right).coerceAtLeast(0f)
+            MondrianPlan(
+                mode = MondrianMode.Pair,
+                canvasHeightDp = 168f * scale,
+                leftWidthDp = left,
+                rightWidthDp = right,
+            )
+        }
+        3 -> {
+            val canvasH = 208f * scale
+            val right = MOSAIC_MIN_COLUMN_DP
+            val left = (splitW - right).coerceAtLeast(0f)
+            val availableH = canvasH - 2f - 1f
+            val rightHeights = allocateWithMin(
+                weights = listOf(shares[1], shares[2]),
+                totalDp = availableH,
+                minDp = MOSAIC_MIN_CELL_HEIGHT_DP * scale,
+            )
+            MondrianPlan(
+                mode = MondrianMode.Triple,
+                canvasHeightDp = canvasH,
+                leftWidthDp = left,
+                rightWidthDp = right,
+                rightStackHeightsDp = rightHeights,
+            )
+        }
+        else -> {
+            val first = shares[0]
+            val second = shares[1]
+            val stagger = first < 0.35f && (first - second) < 0.08f
+            if (stagger) {
+                val topRowH = 104f * scale
+                val bottomRowH = 96f * scale
+                val topLeft = splitW * 0.58f
+                val topRight = (splitW - topLeft).coerceAtLeast(0f)
+                val bottomLeft = splitW * 0.42f
+                val bottomRight = (splitW - bottomLeft).coerceAtLeast(0f)
+                MondrianPlan(
+                    mode = MondrianMode.Stagger,
+                    canvasHeightDp = topRowH + bottomRowH + 3f,
+                    leftWidthDp = topLeft,
+                    rightWidthDp = topRight,
+                    bottomLeftWidthDp = bottomLeft,
+                    bottomRightWidthDp = bottomRight,
+                    topRowHeightDp = topRowH,
+                    bottomRowHeightDp = bottomRowH,
+                )
+            } else {
+                val canvasH = 240f * scale
+                val right = MOSAIC_MIN_COLUMN_DP
+                val left = (splitW - right).coerceAtLeast(0f)
+                val availableH = canvasH - 2f - 2f
+                val rightHeights = allocateWithMin(
+                    weights = listOf(shares[1], shares[2], shares[3]),
+                    totalDp = availableH,
+                    minDp = MOSAIC_MIN_CELL_HEIGHT_DP * scale,
+                )
+                MondrianPlan(
+                    mode = MondrianMode.Column,
+                    canvasHeightDp = canvasH,
+                    leftWidthDp = left,
+                    rightWidthDp = right,
+                    rightStackHeightsDp = rightHeights,
+                )
+            }
+        }
+    }
+}
+
+/** 判定单个格子的信息密度档位。 */
+internal fun mosaicDensity(
+    rank: Int,
+    contentWidthDp: Float,
+    cellHeightDp: Float,
+): MosaicDensity = when {
+    rank == 0 && contentWidthDp >= 140f && cellHeightDp >= 96f -> MosaicDensity.Hero
+    cellHeightDp < 64f || contentWidthDp < 100f -> MosaicDensity.Compact
+    else -> MosaicDensity.Standard
 }
 
 /** 持有资金账户明细行。 */
@@ -168,10 +264,7 @@ data class OverviewUiState(
     val remainingDaysText: String,
     val dailyBars: List<DailyRhythmBar>,
     val weeklyExpenseSummary: String,
-    val dominantBlock: ExpenseWeightBlock?,
-    val secondaryLeftBlock: ExpenseWeightBlock?,
-    val secondaryRightBlock: ExpenseWeightBlock?,
-    val slimRowBlock: ExpenseWeightBlock?,
+    val weightBlocks: List<ExpenseWeightBlock> = emptyList(),
     val weeklyIncomeLabel: String,
     val weeklyIncomeAmount: String,
     val footerLeftText: String,
@@ -253,8 +346,7 @@ fun OverviewContent(
 
                     Spacer(Modifier.height(10.dp))
 
-                    val dominant = state.dominantBlock
-                    if (dominant == null) {
+                    if (state.weightBlocks.isEmpty()) {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = tokens.shapes.sharp,
@@ -280,75 +372,19 @@ fun OverviewContent(
                             }
                         }
                     } else {
-                        val isSparse = state.secondaryRightBlock == null && state.slimRowBlock == null
-                        DominantWeightTile(
-                            block = dominant,
-                            isOverBudget = state.isOverBudget,
-                            onClick = { onBlockClick(dominant) },
-                            tileHeight = if (isSparse) 144.dp else 118.dp,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-
-                        val secondaryBlocks = listOfNotNull(
-                            state.secondaryLeftBlock,
-                            state.secondaryRightBlock,
-                            state.slimRowBlock,
-                        )
-                        if (secondaryBlocks.isNotEmpty()) {
-                            val fontScale = LocalDensity.current.fontScale
-                            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                                val rows = planSecondaryWeightRows(
-                                    blocks = secondaryBlocks,
-                                    availableWidthDp = maxWidth.value,
-                                    fontScale = fontScale,
-                                )
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    rows.forEach { row ->
-                                        Spacer(Modifier.height(8.dp))
-                                        when (row) {
-                                            is ExpenseWeightRow.Pair -> {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .height(IntrinsicSize.Min),
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                ) {
-                                                    MediumWeightTile(
-                                                        block = row.left,
-                                                        onClick = { onBlockClick(row.left) },
-                                                        matchRowHeight = true,
-                                                        modifier = Modifier
-                                                            .weight(row.leftWeight)
-                                                            .fillMaxHeight(),
-                                                    )
-                                                    MediumWeightTile(
-                                                        block = row.right,
-                                                        onClick = { onBlockClick(row.right) },
-                                                        matchRowHeight = true,
-                                                        modifier = Modifier
-                                                            .weight(row.rightWeight)
-                                                            .fillMaxHeight(),
-                                                    )
-                                                }
-                                            }
-                                            is ExpenseWeightRow.Full -> {
-                                                if (row.emphasized) {
-                                                    MediumWeightTile(
-                                                        block = row.block,
-                                                        onClick = { onBlockClick(row.block) },
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                    )
-                                                } else {
-                                                    SlimWeightRow(
-                                                        block = row.block,
-                                                        onClick = { onBlockClick(row.block) },
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        val fontScale = LocalDensity.current.fontScale
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val plan = planMondrianMosaic(
+                                shares = state.weightBlocks.map { it.shareFraction },
+                                canvasWidthDp = maxWidth.value,
+                                fontScale = fontScale,
+                            )
+                            MondrianMosaic(
+                                blocks = state.weightBlocks,
+                                plan = plan,
+                                isOverBudget = state.isOverBudget,
+                                onBlockClick = onBlockClick,
+                            )
                         }
                     }
 
@@ -904,138 +940,477 @@ private fun DailyRhythmPopover(
 }
 
 @Composable
-private fun DominantWeightTile(
-    block: ExpenseWeightBlock,
+private fun MondrianMosaic(
+    blocks: List<ExpenseWeightBlock>,
+    plan: MondrianPlan,
     isOverBudget: Boolean,
-    onClick: () -> Unit,
+    onBlockClick: (ExpenseWeightBlock) -> Unit,
     modifier: Modifier = Modifier,
-    tileHeight: Dp = 118.dp,
 ) {
+    if (plan.mode == MondrianMode.Empty || blocks.isEmpty()) return
     val tokens = YunayuTheme.tokens
-    val anchorWidth = tokens.dimens.borderAnchor
-    // 正常态保留定稿黄底 + 黑框 + 4dp 墨黑左锚边；超支态升级为高对比深瑞士信号红实心块 + 白字 + 深红锚边
-    val bgColor = if (isOverBudget) tokens.colors.alertBlockFill else tokens.colors.volt
-    val borderWidth = if (isOverBudget) tokens.dimens.borderFocus else tokens.dimens.borderStructural
-    val borderColor = if (isOverBudget) tokens.colors.alertBarStroke else tokens.colors.voltStroke
-    val anchorColor = if (isOverBudget) tokens.colors.alertBarStroke else tokens.colors.voltStroke
-    val primaryTextColor = if (isOverBudget) Color(0xFFFAFAFA) else tokens.colors.voltStroke
-    val subColor = if (isOverBudget) Color(0xFFFAFAFA) else tokens.colors.voltStroke
+    val lineColor = tokens.colors.inkPrimary
+    val lineWidth = tokens.dimens.borderStructural
 
-    Surface(
+    Box(
         modifier = modifier
-            .heightIn(min = tileHeight)
-            .clickable(onClick = onClick)
-            .drawLeftAnchor(anchorColor, anchorWidth),
-        shape = tokens.shapes.sharp,
-        color = bgColor,
-        border = BorderStroke(borderWidth, borderColor),
+            .fillMaxWidth()
+            .border(lineWidth, lineColor, RectangleShape)
+            .padding(lineWidth),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = tileHeight)
-                .padding(start = 16.dp, top = 14.dp, end = 14.dp, bottom = 14.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "最大支出",
-                    style = tokens.typography.metaStrong,
-                    color = subColor,
-                )
-                Text(
-                    text = block.percentText,
-                    style = tokens.typography.metaMono.copy(fontWeight = FontWeight.Bold),
-                    color = primaryTextColor,
+        when (plan.mode) {
+            MondrianMode.Empty -> Unit
+            MondrianMode.Single -> {
+                val innerH = (plan.canvasHeightDp - 2f).coerceAtLeast(MOSAIC_MIN_CELL_HEIGHT_DP)
+                val block = blocks[0]
+                MosaicCell(
+                    block = block,
+                    rank = 0,
+                    density = MosaicDensity.Hero,
+                    cellWidthDp = plan.leftWidthDp,
+                    minHeightDp = innerH,
+                    isOverBudget = isOverBudget,
+                    horizontalPadStartDp = 16f,
+                    horizontalPadEndDp = 14f,
+                    verticalPadDp = 14f,
+                    onClick = { onBlockClick(block) },
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
-
-            Spacer(Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                Text(
-                    text = block.title,
-                    style = tokens.typography.tileTitle,
-                    color = primaryTextColor,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .alignByBaseline(),
+            MondrianMode.Pair -> {
+                val innerH = (plan.canvasHeightDp - 2f).coerceAtLeast(MOSAIC_MIN_CELL_HEIGHT_DP)
+                val leftBlock = blocks[0]
+                val rightBlock = blocks[1]
+                val rightDensity = mosaicDensity(
+                    rank = 1,
+                    contentWidthDp = plan.rightWidthDp - 12f,
+                    cellHeightDp = innerH,
                 )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = block.amountText,
-                    style = tokens.typography.tileAmount,
-                    color = primaryTextColor,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.alignByBaseline(),
+                MosaicSplitRow(
+                    rightWidthDp = plan.rightWidthDp,
+                    minRowHeightDp = innerH,
+                    lineColor = lineColor,
+                    leftContent = {
+                        MosaicCell(
+                            block = leftBlock,
+                            rank = 0,
+                            density = MosaicDensity.Hero,
+                            cellWidthDp = plan.leftWidthDp,
+                            minHeightDp = innerH,
+                            isOverBudget = isOverBudget,
+                            horizontalPadStartDp = 16f,
+                            horizontalPadEndDp = 14f,
+                            verticalPadDp = 14f,
+                            onClick = { onBlockClick(leftBlock) },
+                        )
+                    },
+                    rightContent = {
+                        MosaicCell(
+                            block = rightBlock,
+                            rank = 1,
+                            density = rightDensity,
+                            cellWidthDp = plan.rightWidthDp,
+                            minHeightDp = innerH,
+                            isOverBudget = isOverBudget,
+                            horizontalPadStartDp = 6f,
+                            horizontalPadEndDp = 6f,
+                            verticalPadDp = 6f,
+                            onClick = { onBlockClick(rightBlock) },
+                        )
+                    },
                 )
+            }
+            MondrianMode.Triple, MondrianMode.Column -> {
+                val innerH = (plan.canvasHeightDp - 2f).coerceAtLeast(MOSAIC_MIN_CELL_HEIGHT_DP)
+                val leftBlock = blocks[0]
+                val rightBlocks = blocks.drop(1).take(plan.rightStackHeightsDp.size)
+                MosaicSplitRow(
+                    rightWidthDp = plan.rightWidthDp,
+                    minRowHeightDp = innerH,
+                    lineColor = lineColor,
+                    leftContent = {
+                        MosaicCell(
+                            block = leftBlock,
+                            rank = 0,
+                            density = MosaicDensity.Hero,
+                            cellWidthDp = plan.leftWidthDp,
+                            minHeightDp = innerH,
+                            isOverBudget = isOverBudget,
+                            horizontalPadStartDp = 16f,
+                            horizontalPadEndDp = 14f,
+                            verticalPadDp = 14f,
+                            onClick = { onBlockClick(leftBlock) },
+                        )
+                    },
+                    rightContent = {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            rightBlocks.forEachIndexed { idx, block ->
+                                if (idx > 0) {
+                                    HorizontalDivider(
+                                        thickness = lineWidth,
+                                        color = lineColor,
+                                    )
+                                }
+                                val cellH = plan.rightStackHeightsDp[idx]
+                                val rank = idx + 1
+                                val density = mosaicDensity(
+                                    rank = rank,
+                                    contentWidthDp = plan.rightWidthDp - 12f,
+                                    cellHeightDp = cellH,
+                                )
+                                MosaicCell(
+                                    block = block,
+                                    rank = rank,
+                                    density = density,
+                                    cellWidthDp = plan.rightWidthDp,
+                                    minHeightDp = cellH,
+                                    isOverBudget = isOverBudget,
+                                    horizontalPadStartDp = 6f,
+                                    horizontalPadEndDp = 6f,
+                                    verticalPadDp = 6f,
+                                    onClick = { onBlockClick(block) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    },
+                )
+            }
+            MondrianMode.Stagger -> {
+                val b0 = blocks[0]
+                val b1 = blocks[1]
+                val b2 = blocks[2]
+                val b3 = blocks[3]
+                val topLeftDensity = mosaicDensity(
+                    rank = 0,
+                    contentWidthDp = plan.leftWidthDp - 24f,
+                    cellHeightDp = plan.topRowHeightDp,
+                )
+                val topRightDensity = mosaicDensity(
+                    rank = 1,
+                    contentWidthDp = plan.rightWidthDp - 12f,
+                    cellHeightDp = plan.topRowHeightDp,
+                )
+                val bottomLeftDensity = mosaicDensity(
+                    rank = 3,
+                    contentWidthDp = plan.bottomLeftWidthDp - 12f,
+                    cellHeightDp = plan.bottomRowHeightDp,
+                )
+                val bottomRightDensity = mosaicDensity(
+                    rank = 2,
+                    contentWidthDp = plan.bottomRightWidthDp - 24f,
+                    cellHeightDp = plan.bottomRowHeightDp,
+                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    MosaicSplitRow(
+                        rightWidthDp = plan.rightWidthDp,
+                        minRowHeightDp = plan.topRowHeightDp,
+                        lineColor = lineColor,
+                        leftContent = {
+                            MosaicCell(
+                                block = b0,
+                                rank = 0,
+                                density = topLeftDensity,
+                                cellWidthDp = plan.leftWidthDp,
+                                minHeightDp = plan.topRowHeightDp,
+                                isOverBudget = isOverBudget,
+                                horizontalPadStartDp = 12f,
+                                horizontalPadEndDp = 12f,
+                                verticalPadDp = 6f,
+                                onClick = { onBlockClick(b0) },
+                            )
+                        },
+                        rightContent = {
+                            MosaicCell(
+                                block = b1,
+                                rank = 1,
+                                density = topRightDensity,
+                                cellWidthDp = plan.rightWidthDp,
+                                minHeightDp = plan.topRowHeightDp,
+                                isOverBudget = isOverBudget,
+                                horizontalPadStartDp = 6f,
+                                horizontalPadEndDp = 6f,
+                                verticalPadDp = 6f,
+                                onClick = { onBlockClick(b1) },
+                            )
+                        },
+                    )
+                    HorizontalDivider(
+                        thickness = lineWidth,
+                        color = lineColor,
+                    )
+                    MosaicSplitRow(
+                        rightWidthDp = plan.bottomRightWidthDp,
+                        minRowHeightDp = plan.bottomRowHeightDp,
+                        lineColor = lineColor,
+                        leftContent = {
+                            MosaicCell(
+                                block = b3,
+                                rank = 3,
+                                density = bottomLeftDensity,
+                                cellWidthDp = plan.bottomLeftWidthDp,
+                                minHeightDp = plan.bottomRowHeightDp,
+                                isOverBudget = isOverBudget,
+                                horizontalPadStartDp = 6f,
+                                horizontalPadEndDp = 6f,
+                                verticalPadDp = 6f,
+                                onClick = { onBlockClick(b3) },
+                            )
+                        },
+                        rightContent = {
+                            MosaicCell(
+                                block = b2,
+                                rank = 2,
+                                density = bottomRightDensity,
+                                cellWidthDp = plan.bottomRightWidthDp,
+                                minHeightDp = plan.bottomRowHeightDp,
+                                isOverBudget = isOverBudget,
+                                horizontalPadStartDp = 12f,
+                                horizontalPadEndDp = 12f,
+                                verticalPadDp = 6f,
+                                onClick = { onBlockClick(b2) },
+                            )
+                        },
+                    )
+                }
             }
         }
     }
 }
 
+/**
+ * 蒙德里安两列切分容器：精确按像素分配左宽 + 1dp 竖线 + 右宽，无 1px 缝隙；
+ * 先按各自固定宽度测量左右两侧内容高度，取 maxOf(minH, leftHeight, rightHeight) 后
+ * 以统一高度布局两侧与竖线，确保任一侧内容更高时都不被压缩或溢出。
+ */
 @Composable
-private fun WeightFractionBar(
-    fraction: Float,
-    height: Dp,
+private fun MosaicSplitRow(
+    rightWidthDp: Float,
+    minRowHeightDp: Float,
+    lineColor: Color,
+    leftContent: @Composable () -> Unit,
+    rightContent: @Composable () -> Unit,
 ) {
-    val tokens = YunayuTheme.tokens
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(height)
-            .background(tokens.colors.chartTrack),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(fraction.coerceIn(0.04f, 1f))
-                .fillMaxHeight()
-                .background(tokens.colors.inkPrimary),
-        )
+    SubcomposeLayout(modifier = Modifier.fillMaxWidth()) { constraints ->
+        val totalW = constraints.maxWidth
+        val dividerPx = 1.dp.roundToPx().coerceAtMost(totalW)
+        val rightPx = rightWidthDp.dp.roundToPx().coerceIn(0, (totalW - dividerPx).coerceAtLeast(0))
+        val leftPx = (totalW - dividerPx - rightPx).coerceAtLeast(0)
+        val minH = minRowHeightDp.dp.roundToPx().coerceAtLeast(0)
+
+        val leftMeasured = subcompose("left_measure", leftContent).map {
+            it.measure(
+                Constraints(
+                    minWidth = leftPx,
+                    maxWidth = leftPx,
+                    minHeight = minH,
+                    maxHeight = Constraints.Infinity,
+                ),
+            )
+        }
+        val rightMeasured = subcompose("right_measure", rightContent).map {
+            it.measure(
+                Constraints(
+                    minWidth = rightPx,
+                    maxWidth = rightPx,
+                    minHeight = minH,
+                    maxHeight = Constraints.Infinity,
+                ),
+            )
+        }
+        val leftHeight = leftMeasured.maxOfOrNull { it.height } ?: 0
+        val rightHeight = rightMeasured.maxOfOrNull { it.height } ?: 0
+        val rowH = maxOf(minH, leftHeight, rightHeight)
+
+        val leftPlaceables = if (leftHeight == rowH) {
+            leftMeasured
+        } else {
+            subcompose("left_final", leftContent).map {
+                it.measure(Constraints.fixed(leftPx, rowH))
+            }
+        }
+        val rightPlaceables = if (rightHeight == rowH) {
+            rightMeasured
+        } else {
+            subcompose("right_final", rightContent).map {
+                it.measure(Constraints.fixed(rightPx, rowH))
+            }
+        }
+        val dividerPlaceables = subcompose("divider") {
+            Box(modifier = Modifier.background(lineColor))
+        }.map {
+            it.measure(Constraints.fixed(dividerPx, rowH))
+        }
+
+        layout(totalW, rowH) {
+            leftPlaceables.forEach { it.placeRelative(0, 0) }
+            dividerPlaceables.forEach { it.placeRelative(leftPx, 0) }
+            rightPlaceables.forEach { it.placeRelative(leftPx + dividerPx, 0) }
+        }
     }
 }
 
 @Composable
-private fun MediumWeightTile(
+private fun MosaicCell(
     block: ExpenseWeightBlock,
+    rank: Int,
+    density: MosaicDensity,
+    cellWidthDp: Float,
+    minHeightDp: Float,
+    isOverBudget: Boolean,
+    horizontalPadStartDp: Float,
+    horizontalPadEndDp: Float,
+    verticalPadDp: Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    matchRowHeight: Boolean = false,
 ) {
     val tokens = YunayuTheme.tokens
-    Surface(
-        modifier = modifier.clickable(onClick = onClick),
-        shape = tokens.shapes.sharp,
-        color = tokens.colors.paperPure,
-        border = BorderStroke(tokens.dimens.borderCard, tokens.colors.cardBorder),
+    val bgColor = when (rank) {
+        0 -> if (isOverBudget) tokens.colors.alertBlockFill else tokens.colors.volt
+        1 -> tokens.colors.spineBackground
+        2 -> tokens.colors.paperPure
+        else -> tokens.colors.surfaceMuted
+    }
+    val primaryTextColor = when (rank) {
+        0 -> if (isOverBudget) Color(0xFFFAFAFA) else tokens.colors.voltStroke
+        1 -> tokens.colors.spineText
+        else -> tokens.colors.inkPrimary
+    }
+    val secondaryTextColor = when (rank) {
+        0 -> if (isOverBudget) Color(0xFFFAFAFA) else tokens.colors.voltStroke
+        1 -> tokens.colors.spineMuted
+        else -> tokens.colors.inkSecondary
+    }
+    val anchorModifier = if (rank == 0) {
+        val anchorColor = if (isOverBudget) tokens.colors.alertBarStroke else tokens.colors.voltStroke
+        Modifier.drawLeftAnchor(anchorColor, tokens.dimens.borderAnchor)
+    } else {
+        Modifier
+    }
+
+    val contentWidthDp = (cellWidthDp - horizontalPadStartDp - horizontalPadEndDp).coerceAtLeast(1f)
+    val localDensity = LocalDensity.current
+    val contentWidthPx = with(localDensity) { contentWidthDp.dp.roundToPx() }
+    val rankLabel = "0${rank + 1}"
+
+    Column(
+        modifier = modifier
+            .heightIn(min = minHeightDp.dp)
+            .then(anchorModifier)
+            .background(bgColor)
+            .semantics(mergeDescendants = true) {
+                contentDescription = "第${rank + 1}笔，${block.title}，占本周支出 ${block.percentText}，${block.amountText}"
+            }
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(
+                start = horizontalPadStartDp.dp,
+                top = verticalPadDp.dp,
+                end = horizontalPadEndDp.dp,
+                bottom = verticalPadDp.dp,
+            ),
+        verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(if (matchRowHeight) Modifier.fillMaxHeight() else Modifier),
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(modifier = Modifier.padding(12.dp)) {
+        when (density) {
+            MosaicDensity.Hero -> {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Text(
+                        text = "最大支出",
+                        style = tokens.typography.metaStrong,
+                        color = secondaryTextColor,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Text(
+                        text = block.percentText,
+                        style = tokens.typography.metaMono.copy(fontWeight = FontWeight.Bold),
+                        color = primaryTextColor,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                val textMeasurer = rememberTextMeasurer()
+                val minTitleReservePx = with(localDensity) { 96.dp.roundToPx() }
+                val gapPx = with(localDensity) { 8.dp.roundToPx() }
+                val heroAmountWidthPx = remember(block.amountText, localDensity, tokens.typography.tileAmount) {
+                    textMeasurer.measure(
+                        text = block.amountText,
+                        style = tokens.typography.tileAmount,
+                        softWrap = false,
+                        maxLines = 1,
+                    ).size.width
+                }
+                val placeSideBySide = contentWidthDp >= 210f &&
+                    contentWidthPx - heroAmountWidthPx - gapPx >= minTitleReservePx
+
+                if (placeSideBySide) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        Text(
+                            text = block.title,
+                            style = tokens.typography.tileTitle,
+                            color = primaryTextColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .alignByBaseline(),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        MosaicAmount(
+                            amountText = block.amountText,
+                            density = MosaicDensity.Hero,
+                            availableWidthPx = (contentWidthPx - minTitleReservePx - gapPx).coerceAtLeast(1),
+                            color = primaryTextColor,
+                            modifier = Modifier.alignByBaseline(),
+                        )
+                    }
+                } else {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = block.title,
+                            style = tokens.typography.tileTitle,
+                            color = primaryTextColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        MosaicAmount(
+                            amountText = block.amountText,
+                            density = MosaicDensity.Hero,
+                            availableWidthPx = contentWidthPx,
+                            color = primaryTextColor,
+                        )
+                    }
+                }
+            }
+            MosaicDensity.Standard -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = rankLabel,
+                        style = tokens.typography.metaMono,
+                        color = secondaryTextColor,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Spacer(Modifier.width(6.dp))
                     Text(
                         text = block.title,
                         style = tokens.typography.bodyStrong,
-                        color = tokens.colors.inkPrimary,
+                        color = primaryTextColor,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
@@ -1044,81 +1419,157 @@ private fun MediumWeightTile(
                     Text(
                         text = block.percentText,
                         style = tokens.typography.metaMono,
-                        color = tokens.colors.inkSecondary,
+                        color = secondaryTextColor,
                         maxLines = 1,
                         softWrap = false,
                     )
                 }
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = block.amountText,
-                    style = tokens.typography.amountInline,
-                    color = tokens.colors.inkPrimary,
-                    maxLines = 1,
-                    softWrap = false,
+
+                Spacer(Modifier.height(4.dp))
+
+                MosaicAmount(
+                    amountText = block.amountText,
+                    density = MosaicDensity.Standard,
+                    availableWidthPx = contentWidthPx,
+                    color = primaryTextColor,
                 )
             }
-            WeightFractionBar(fraction = block.barFraction, height = 3.dp)
+            MosaicDensity.Compact -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = rankLabel,
+                        style = tokens.typography.metaMono,
+                        color = secondaryTextColor,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = block.percentText,
+                        style = tokens.typography.metaMono,
+                        color = secondaryTextColor,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = block.title,
+                        style = tokens.typography.bodyStrong,
+                        color = primaryTextColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                MosaicAmount(
+                    amountText = block.amountText,
+                    density = MosaicDensity.Compact,
+                    availableWidthPx = contentWidthPx,
+                    color = primaryTextColor,
+                )
+            }
         }
     }
 }
 
+/** 实测降档并支持整数/小数拆行的金额文本：永不使用省略号，永不裁切。 */
 @Composable
-private fun SlimWeightRow(
-    block: ExpenseWeightBlock,
-    onClick: () -> Unit,
+private fun MosaicAmount(
+    amountText: String,
+    density: MosaicDensity,
+    availableWidthPx: Int,
+    color: Color,
+    modifier: Modifier = Modifier,
 ) {
     val tokens = YunayuTheme.tokens
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        shape = tokens.shapes.sharp,
-        color = tokens.colors.paperPure,
-        border = BorderStroke(tokens.dimens.borderCard, tokens.colors.cardBorder),
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    Text(
-                        text = block.title,
-                        style = tokens.typography.bodyStrong,
-                        color = tokens.colors.inkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .alignByBaseline(),
-                    )
-                    Text(
-                        text = block.percentText,
-                        style = tokens.typography.metaMono,
-                        color = tokens.colors.inkMuted,
-                        maxLines = 1,
+    val textMeasurer = rememberTextMeasurer()
+    val localDensity = LocalDensity.current
+    val candidates = remember(density, tokens.typography) {
+        when (density) {
+            MosaicDensity.Hero -> listOf(
+                tokens.typography.tileAmount,
+                tokens.typography.amountInline,
+                tokens.typography.metaMono,
+            )
+            MosaicDensity.Standard -> listOf(
+                tokens.typography.amountInline,
+                tokens.typography.metaMono,
+            )
+            MosaicDensity.Compact -> listOf(
+                tokens.typography.metaMono,
+            )
+        }
+    }
+
+    val fittedStyle = remember(amountText, candidates, availableWidthPx, localDensity) {
+        candidates.firstOrNull { style ->
+            textMeasurer.measure(
+                text = amountText,
+                style = style,
+                softWrap = false,
+                maxLines = 1,
+            ).size.width <= availableWidthPx
+        }
+    }
+
+    if (fittedStyle != null) {
+        Text(
+            text = amountText,
+            style = fittedStyle,
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Visible,
+            modifier = modifier,
+        )
+    } else {
+        val dotIndex = amountText.lastIndexOf('.')
+        if (dotIndex > 0) {
+            val intPart = amountText.substring(0, dotIndex)
+            val decPart = amountText.substring(dotIndex)
+            val intStyle = remember(intPart, candidates, availableWidthPx, localDensity) {
+                candidates.firstOrNull { style ->
+                    textMeasurer.measure(
+                        text = intPart,
+                        style = style,
                         softWrap = false,
-                        modifier = Modifier.alignByBaseline(),
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
+                        maxLines = 1,
+                    ).size.width <= availableWidthPx
+                } ?: tokens.typography.metaMono
+            }
+            Column(modifier = modifier) {
                 Text(
-                    text = block.amountText,
-                    style = tokens.typography.bodyStrong.copy(fontFeatureSettings = "tnum"),
-                    color = tokens.colors.inkPrimary,
+                    text = intPart,
+                    style = intStyle,
+                    color = color,
                     maxLines = 1,
                     softWrap = false,
+                    overflow = TextOverflow.Visible,
+                )
+                Text(
+                    text = decPart,
+                    style = tokens.typography.metaMono,
+                    color = color,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Visible,
                 )
             }
-            WeightFractionBar(fraction = block.barFraction, height = 2.dp)
+        } else {
+            Text(
+                text = amountText,
+                style = tokens.typography.metaMono,
+                color = color,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Visible,
+                modifier = modifier,
+            )
         }
     }
 }
