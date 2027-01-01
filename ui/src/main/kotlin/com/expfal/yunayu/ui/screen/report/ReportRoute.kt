@@ -13,7 +13,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -21,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.domain.report.model.ReportPeriodType
 import com.expfal.yunayu.domain.stats.PeriodStats
 import com.expfal.yunayu.ui.component.SwissNavDestination
@@ -29,8 +33,19 @@ import com.expfal.yunayu.ui.screen.stream.StreamDrillRequest
 import com.expfal.yunayu.ui.theme.YunayuTheme
 import com.expfal.yunayu.ui.util.formatCents
 import com.expfal.yunayu.ui.util.formatDate
+import java.math.BigInteger
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private const val TOP_CATEGORIES_COLLAPSED_COUNT = 4
+private const val AUTO_EXPAND_MAX_CATEGORIES = 5
+
+private data class CategorySourceItem(
+    val label: String,
+    val cents: Long,
+    val drill: SwissCategoryDrill?,
+)
 
 /** 真实 ViewModel 绑定的「统」路由。 */
 @Composable
@@ -69,6 +84,7 @@ internal fun ReportRoute(
             onNavSelect = onNavSelect,
             onSetupBudgetClick = onSetupBudget,
             onQuickAddClick = { onNavSelect(SwissNavDestination.COMPOSER) },
+            emptyTitle = emptyLedgerTitle(uiState.periodType),
             periodSwitcher = periodSwitcher,
             isDarkTheme = isDarkTheme,
             onToggleTheme = onToggleTheme,
@@ -77,7 +93,12 @@ internal fun ReportRoute(
         return
     }
 
-    val swissState = remember(stats) { mapStatsToSwissUiState(stats) }
+    var restExpanded by rememberSaveable(stats.periodType, stats.windowStartMs) {
+        mutableStateOf(false)
+    }
+    val swissState = remember(stats, restExpanded) {
+        mapStatsToSwissUiState(stats, restExpanded)
+    }
 
     ReportSwissContent(
         state = swissState,
@@ -92,7 +113,8 @@ internal fun ReportRoute(
         },
         periodSwitcher = periodSwitcher,
         onTrendPointClick = { index ->
-            val point = stats.trend.getOrNull(index) ?: return@ReportSwissContent
+            val sourceIndex = trendSourceIndex(stats.periodType, index)
+            val point = stats.trend.getOrNull(sourceIndex) ?: return@ReportSwissContent
             if (stats.periodType == ReportPeriodType.ANNUAL) {
                 reportViewModel.openMonth(point.anchorDate)
             } else {
@@ -102,6 +124,18 @@ internal fun ReportRoute(
         onTopExpenseClick = { index ->
             stats.topExpenses.getOrNull(index)?.id?.let(onEditTransaction)
         },
+        onCategoryDrill = { drill ->
+            onDrillToStream(
+                StreamDrillRequest(
+                    startMs = stats.windowStartMs,
+                    endMs = stats.windowEndMs,
+                    tagIds = drill.tagIds,
+                    typeFilter = TransactionType.EXPENSE,
+                    uncategorizedOnly = drill.uncategorizedOnly,
+                ),
+            )
+        },
+        onToggleRest = { restExpanded = !restExpanded },
         isDarkTheme = isDarkTheme,
         onToggleTheme = onToggleTheme,
         embeddedInSpine = embeddedInSpine,
@@ -187,7 +221,10 @@ private fun ReportPeriodBar(
     }
 }
 
-private fun mapStatsToSwissUiState(stats: PeriodStats): ReportSwissUiState {
+internal fun mapStatsToSwissUiState(
+    stats: PeriodStats,
+    restExpanded: Boolean = false,
+): ReportSwissUiState {
     val netSign = if (stats.netCents >= 0L) "+¥" else "-¥"
     val titlePrefix = when (stats.periodType) {
         ReportPeriodType.WEEKLY -> "本周支出统计"
@@ -195,10 +232,15 @@ private fun mapStatsToSwissUiState(stats: PeriodStats): ReportSwissUiState {
         ReportPeriodType.ANNUAL -> "${stats.anchorDate.year} 年度支出统计"
     }
 
-    val trendList = stats.trend.takeLast(6)
+    val trendList = stats.trend
     val maxTrend = trendList.maxOfOrNull { it.expenseCents }?.coerceAtLeast(1L) ?: 1L
     val avgTrend = if (trendList.isNotEmpty()) trendList.sumOf { it.expenseCents } / trendList.size else 0L
     val trendPoints = trendList.map { pt ->
+        val axisLabel = if (stats.periodType == ReportPeriodType.ANNUAL) {
+            pt.anchorDate.monthValue.toString()
+        } else {
+            pt.shortLabel
+        }
         SwissTrendPoint(
             label = pt.shortLabel,
             heightFraction = if (pt.expenseCents > 0L) {
@@ -207,33 +249,12 @@ private fun mapStatsToSwissUiState(stats: PeriodStats): ReportSwissUiState {
                 0.05f
             },
             isCurrent = pt.isSelected,
+            axisLabel = axisLabel,
         )
     }
     val meanFrac = if (avgTrend > 0L) (avgTrend.toFloat() / maxTrend).coerceIn(0.08f, 0.96f) else 0f
 
-    // 优先使用大类，空则回退细项；合并为 Top 3 + 其余 = 100%
-    val sourceCats = if (stats.expenseRootCategories.isNotEmpty()) {
-        stats.expenseRootCategories.map { it.rootName to it.cents }
-    } else {
-        stats.categories.map { (it.tagName ?: "未分类") to it.cents }
-    }
-    val totalCatCents = sourceCats.sumOf { it.second }.coerceAtLeast(1L)
-    val segments = if (sourceCats.size <= 4) {
-        val raw = sourceCats.map { (name, cents) ->
-            name to ((cents.toDouble() / totalCatCents) * 100.0).roundToInt()
-        }
-        val diff = 100 - raw.sumOf { it.second }
-        raw.mapIndexed { idx, (name, pct) ->
-            SwissCategorySegment(name, if (idx == 0) (pct + diff).coerceAtLeast(0) else pct.coerceAtLeast(0))
-        }
-    } else {
-        val top3 = sourceCats.take(3).map { (name, cents) ->
-            SwissCategorySegment(name, ((cents.toDouble() / totalCatCents) * 100.0).roundToInt().coerceAtLeast(0))
-        }
-        val restCount = sourceCats.size - 3
-        val restPct = (100 - top3.sumOf { it.percent }).coerceAtLeast(0)
-        top3 + SwissCategorySegment("其余 $restCount 类", restPct)
-    }
+    val categorySection = buildCategorySection(stats)
 
     val topItems = stats.topExpenses
     val topShare = if (stats.expenseCents > 0L && topItems.isNotEmpty()) {
@@ -257,15 +278,234 @@ private fun mapStatsToSwissUiState(stats: PeriodStats): ReportSwissUiState {
         weekCode = currentIsoWeekCode(),
         title = titlePrefix,
         totalExpenseText = "¥${formatCents(stats.expenseCents)}",
+        deltaText = formatExpenseDelta(stats.periodType, stats.expenseDeltaPercent),
         balanceBadgeText = "结余 $netSign${formatCents(abs(stats.netCents))}",
+        trendTitle = trendTitle(stats.periodType),
         trendAverageText = "均 ¥${formatCents(avgTrend)}",
         meanLineFractionFromBottom = meanFrac,
         trendPoints = trendPoints,
-        categoryCountText = "共 ${sourceCats.size} 类",
-        segments = segments,
+        categorySection = categorySection,
+        restExpanded = restExpanded,
         topShareText = "占 $topShare%",
         topExpenses = topRows,
-        footerSummaryText = "日均 ¥${formatCents(stats.dailyAvgExpenseCents)} · 共 ${sourceCats.size} 类",
+        footerSummaryText = "日均 ¥${formatCents(stats.dailyAvgExpenseCents)} · ${categorySection.countText}",
         topSectionTitle = "本期大额 Top ${topRows.size}",
+        topEmptyText = if (topRows.isEmpty()) "本期没有支出记录" else "",
     )
 }
+
+internal fun buildCategorySection(stats: PeriodStats): SwissCategorySection {
+    if (isIncomeOnlyPeriod(stats)) {
+        return SwissCategorySection(
+            state = SwissCategorySectionState.NO_EXPENSE,
+            countText = "共 0 类",
+            rows = emptyList(),
+            emptyText = "本期只有收入，没有支出",
+        )
+    }
+
+    val source = resolveCategorySource(stats)
+    val totalCents = source.sumOf { it.cents }
+    if (source.isEmpty() || totalCents <= 0L) {
+        return SwissCategorySection(
+            state = SwissCategorySectionState.NO_EXPENSE,
+            countText = "共 0 类",
+            rows = emptyList(),
+            emptyText = if (stats.expenseCents > 0L) {
+                "本期支出暂无分类数据"
+            } else {
+                "本期只有收入，没有支出"
+            },
+        )
+    }
+
+    val percents = allocatePercents(source.map { it.cents })
+    val countText = "共 ${source.size} 类"
+
+    if (source.size <= AUTO_EXPAND_MAX_CATEGORIES) {
+        val rows = source.mapIndexed { index, item ->
+            SwissCategoryIndexRow(
+                rankText = formatCategoryRank(index),
+                label = item.label,
+                amountText = "¥${formatCents(item.cents)}",
+                percent = percents[index],
+                shareFraction = (item.cents.toDouble() / totalCents.toDouble()).toFloat(),
+                tone = shareToneForIndex(index),
+                drill = item.drill,
+            )
+        }
+        return SwissCategorySection(
+            state = SwissCategorySectionState.CONTENT,
+            countText = countText,
+            rows = rows,
+        )
+    }
+
+    val topRows = source.take(TOP_CATEGORIES_COLLAPSED_COUNT).mapIndexed { index, item ->
+        SwissCategoryIndexRow(
+            rankText = formatCategoryRank(index),
+            label = item.label,
+            amountText = "¥${formatCents(item.cents)}",
+            percent = percents[index],
+            shareFraction = (item.cents.toDouble() / totalCents.toDouble()).toFloat(),
+            tone = shareToneForIndex(index),
+            drill = item.drill,
+        )
+    }
+
+    val restItems = source.drop(TOP_CATEGORIES_COLLAPSED_COUNT)
+    val children = restItems.mapIndexed { offset, item ->
+        val origIndex = TOP_CATEGORIES_COLLAPSED_COUNT + offset
+        SwissCategoryIndexRow(
+            rankText = formatCategoryRank(origIndex),
+            label = item.label,
+            amountText = "¥${formatCents(item.cents)}",
+            percent = percents[origIndex],
+            shareFraction = (item.cents.toDouble() / totalCents.toDouble()).toFloat(),
+            tone = SwissShareTone.REST,
+            drill = item.drill,
+        )
+    }
+    val restCents = restItems.sumOf { it.cents }
+    val restCount = children.size
+    val restRow = SwissCategoryIndexRow(
+        rankText = "",
+        label = "其余 $restCount 类",
+        amountText = "¥${formatCents(restCents)}",
+        percent = children.sumOf { it.percent },
+        shareFraction = (restCents.toDouble() / totalCents.toDouble()).toFloat(),
+        tone = SwissShareTone.REST,
+        drill = null,
+        children = children,
+        restCount = restCount,
+    )
+
+    return SwissCategorySection(
+        state = SwissCategorySectionState.CONTENT,
+        countText = countText,
+        rows = topRows + restRow,
+    )
+}
+
+private fun resolveCategorySource(stats: PeriodStats): List<CategorySourceItem> =
+    if (stats.expenseRootCategories.isNotEmpty()) {
+        stats.expenseRootCategories.map { root ->
+            val drill = when {
+                root.rootTagId == null -> SwissCategoryDrill(
+                    tagIds = emptySet(),
+                    uncategorizedOnly = true,
+                )
+                root.leafTagIds.isNotEmpty() -> SwissCategoryDrill(
+                    tagIds = root.leafTagIds,
+                    uncategorizedOnly = false,
+                )
+                else -> null
+            }
+            CategorySourceItem(
+                label = root.rootName,
+                cents = root.cents,
+                drill = drill,
+            )
+        }
+    } else {
+        stats.categories.map { cat ->
+            val tagId = cat.tagId
+            val drill = if (tagId == null) {
+                SwissCategoryDrill(
+                    tagIds = emptySet(),
+                    uncategorizedOnly = true,
+                )
+            } else {
+                SwissCategoryDrill(
+                    tagIds = setOf(tagId),
+                    uncategorizedOnly = false,
+                )
+            }
+            CategorySourceItem(
+                label = cat.tagName ?: "未分类",
+                cents = cat.cents,
+                drill = drill,
+            )
+        }
+    }
+
+private fun formatCategoryRank(index: Int): String =
+    String.format(Locale.US, "%02d", index + 1)
+
+private fun shareToneForIndex(index: Int): SwissShareTone =
+    when (index) {
+        0 -> SwissShareTone.RANK_1
+        1 -> SwissShareTone.RANK_2
+        2 -> SwissShareTone.RANK_3
+        3 -> SwissShareTone.RANK_4
+        else -> SwissShareTone.REST
+    }
+
+internal fun allocatePercents(cents: List<Long>): List<Int> {
+    if (cents.isEmpty()) return emptyList()
+    val total = cents.sum()
+    if (total <= 0L) return List(cents.size) { 0 }
+
+    val totalBig = BigInteger.valueOf(total)
+    val hundredBig = BigInteger.valueOf(100L)
+    val floors = IntArray(cents.size)
+    val remainders = Array(cents.size) { BigInteger.ZERO }
+
+    for (i in cents.indices) {
+        val value = cents[i].coerceAtLeast(0L)
+        val (quotient, remainder) = BigInteger.valueOf(value)
+            .multiply(hundredBig)
+            .divideAndRemainder(totalBig)
+        floors[i] = quotient.toInt()
+        remainders[i] = remainder
+    }
+
+    val remaining = 100 - floors.sum()
+    if (remaining > 0) {
+        cents.indices
+            .sortedWith(compareByDescending<Int> { remainders[it] }.thenBy { it })
+            .take(remaining)
+            .forEach { idx -> floors[idx] += 1 }
+    }
+    return floors.toList()
+}
+
+internal fun trendTitle(periodType: ReportPeriodType): String =
+    when (periodType) {
+        ReportPeriodType.WEEKLY -> "近 6 周支出趋势"
+        ReportPeriodType.MONTHLY -> "近 6 月支出趋势"
+        ReportPeriodType.ANNUAL -> "全年各月支出趋势"
+    }
+
+internal fun emptyLedgerTitle(periodType: ReportPeriodType): String =
+    when (periodType) {
+        ReportPeriodType.WEEKLY -> "还没有本周流水"
+        ReportPeriodType.MONTHLY -> "还没有本月流水"
+        ReportPeriodType.ANNUAL -> "还没有本年流水"
+    }
+
+internal fun trendSourceIndex(
+    periodType: ReportPeriodType,
+    displayIndex: Int,
+): Int = displayIndex
+
+internal fun formatExpenseDelta(
+    periodType: ReportPeriodType,
+    deltaPercent: Int?,
+): String {
+    val prefix = when (periodType) {
+        ReportPeriodType.WEEKLY -> "较上周"
+        ReportPeriodType.MONTHLY -> "较上月"
+        ReportPeriodType.ANNUAL -> "较上年"
+    }
+    val deltaPart = when {
+        deltaPercent == null -> "—"
+        deltaPercent > 0 -> "+$deltaPercent%"
+        deltaPercent < 0 -> "$deltaPercent%"
+        else -> "0%"
+    }
+    return "$prefix $deltaPart"
+}
+
+internal fun isIncomeOnlyPeriod(stats: PeriodStats): Boolean =
+    stats.incomeCents > 0L && stats.expenseCents == 0L
