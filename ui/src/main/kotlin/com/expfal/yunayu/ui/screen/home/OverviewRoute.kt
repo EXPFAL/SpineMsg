@@ -7,6 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.expfal.yunayu.domain.model.RecentTransaction
 import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.ui.component.SwissNavDestination
 import com.expfal.yunayu.ui.screen.budget.MonthlyBudgetUiState
@@ -30,6 +31,39 @@ internal fun currentIsoWeekCode(today: LocalDate = LocalDate.now()): String {
 
 /** 星期中文单字标签（周一至周日）。 */
 private val WEEKDAY_CN = listOf("一", "二", "三", "四", "五", "六", "日")
+
+private data class WeightSource(
+    val title: String,
+    val cents: Long,
+    val transactionId: Long?,
+    val isRemainder: Boolean,
+    val remainderCount: Int,
+)
+
+private fun txDisplayTitle(tx: RecentTransaction): String =
+    tx.note?.takeIf { it.isNotBlank() } ?: tx.tagName ?: "未分类"
+
+/** 最大余数法分配整数百分比，确保展示百分比之和恒为 100。 */
+internal fun largestRemainderPercents(parts: List<Long>, denom: Long): List<Int> {
+    if (parts.isEmpty()) return emptyList()
+    if (denom <= 0L) return List(parts.size) { 0 }
+    val floors = parts.map { ((it * 100L) / denom).toInt() }
+    val remainders = parts.map { (it * 100L) % denom }
+    var left = 100 - floors.sum()
+    val order = parts.indices.sortedWith(
+        compareByDescending<Int> { remainders[it] }
+            .thenByDescending { parts[it] }
+            .thenBy { it },
+    )
+    val result = floors.toMutableList()
+    var k = 0
+    while (left > 0 && k < order.size) {
+        result[order[k]] += 1
+        left -= 1
+        k += 1
+    }
+    return result
+}
 
 /** 纯映射函数：将真实 [HomeUiState] 与 [MonthlyBudgetUiState] 转换为 [OverviewUiState]。 */
 internal fun mapToOverviewUiState(
@@ -115,20 +149,51 @@ internal fun mapToOverviewUiState(
         )
     }
 
-    // 本周支出权重前 4 笔（按金额降序）
+    // 本周支出权重（1～5 笔逐笔展示，>= 6 笔为前 4 笔 + 其余 N 笔）
     val sortedExpenses = weekExpenses.sortedByDescending { it.amountCents }
     val denom = weekExpenseCents.coerceAtLeast(1L)
-    val blocks = sortedExpenses.take(4).map { tx ->
-        val pct = ((tx.amountCents.toDouble() / denom) * 100.0).roundToInt()
-        val label = tx.note?.takeIf { it.isNotBlank() } ?: tx.tagName ?: "未分类"
+    val sources: List<WeightSource> = if (sortedExpenses.size <= 5) {
+        sortedExpenses.map { tx ->
+            WeightSource(
+                title = txDisplayTitle(tx),
+                cents = tx.amountCents,
+                transactionId = tx.id,
+                isRemainder = false,
+                remainderCount = 0,
+            )
+        }
+    } else {
+        val top = sortedExpenses.take(4).map { tx ->
+            WeightSource(
+                title = txDisplayTitle(tx),
+                cents = tx.amountCents,
+                transactionId = tx.id,
+                isRemainder = false,
+                remainderCount = 0,
+            )
+        }
+        val rest = sortedExpenses.drop(4)
+        val restCents = rest.sumOf { it.amountCents }
+        top + WeightSource(
+            title = "其余 ${rest.size} 笔",
+            cents = restCents,
+            transactionId = null,
+            isRemainder = true,
+            remainderCount = rest.size,
+        )
+    }
+    val percents = largestRemainderPercents(sources.map { it.cents }, weekExpenseCents)
+    val blocks = sources.mapIndexed { i, s ->
         ExpenseWeightBlock(
-            title = label,
-            percentText = "$pct%",
-            amountText = "-¥${formatCents(tx.amountCents)}",
-            barFraction = (tx.amountCents.toFloat() / denom).coerceIn(0.05f, 1f),
-            weightRatio = pct.coerceAtLeast(12).toFloat(),
-            transactionId = tx.id,
-            shareFraction = (tx.amountCents.toFloat() / denom).coerceIn(0f, 1f),
+            title = s.title,
+            percentText = "${percents[i]}%",
+            amountText = "-¥${formatCents(s.cents)}",
+            barFraction = (s.cents.toFloat() / denom).coerceIn(0.05f, 1f),
+            weightRatio = percents[i].coerceAtLeast(12).toFloat(),
+            transactionId = s.transactionId,
+            shareFraction = (s.cents.toFloat() / denom).coerceIn(0f, 1f),
+            isRemainder = s.isRemainder,
+            remainderCount = s.remainderCount,
         )
     }
 
@@ -172,6 +237,37 @@ internal fun mapToOverviewUiState(
     )
 }
 
+internal sealed interface OverviewBlockClickAction {
+    data class DrillToStream(val request: StreamDrillRequest) : OverviewBlockClickAction
+    data class EditTransaction(val transactionId: Long) : OverviewBlockClickAction
+    object OpenStream : OverviewBlockClickAction
+}
+
+internal fun resolveOverviewBlockClick(
+    block: ExpenseWeightBlock,
+    weekStartMs: Long,
+    weekEndMs: Long,
+): OverviewBlockClickAction {
+    val txId = block.transactionId
+    return when {
+        block.isRemainder -> {
+            if (weekEndMs > weekStartMs) {
+                OverviewBlockClickAction.DrillToStream(
+                    StreamDrillRequest(
+                        startMs = weekStartMs,
+                        endMs = weekEndMs,
+                        typeFilter = TransactionType.EXPENSE,
+                    ),
+                )
+            } else {
+                OverviewBlockClickAction.OpenStream
+            }
+        }
+        txId != null -> OverviewBlockClickAction.EditTransaction(txId)
+        else -> OverviewBlockClickAction.OpenStream
+    }
+}
+
 /** 真实 ViewModel 绑定的「览」路由。 */
 @Composable
 internal fun OverviewRoute(
@@ -199,11 +295,10 @@ internal fun OverviewRoute(
         state = uiState,
         onNavSelect = onNavSelect,
         onBlockClick = { block ->
-            val txId = block.transactionId
-            if (txId != null) {
-                onEditTransaction(txId)
-            } else {
-                onNavSelect(SwissNavDestination.STREAM)
+            when (val action = resolveOverviewBlockClick(block, uiState.weekStartMs, uiState.weekEndMs)) {
+                is OverviewBlockClickAction.DrillToStream -> onDrillToStream(action.request)
+                is OverviewBlockClickAction.EditTransaction -> onEditTransaction(action.transactionId)
+                OverviewBlockClickAction.OpenStream -> onNavSelect(SwissNavDestination.STREAM)
             }
         },
         onToggleFunds = { fundsExpanded = !fundsExpanded },

@@ -78,24 +78,28 @@ data class ExpenseWeightBlock(
     val detailMeta: String = "",
     val transactionId: Long? = null,
     val shareFraction: Float = barFraction,
+    val isRemainder: Boolean = false,
+    val remainderCount: Int = 0,
 )
 
 /** 蒙德里安通高切割布局状态。 */
-internal enum class MondrianMode { Empty, Single, Pair, Triple, Column, Stagger }
+internal enum class MondrianMode { Empty, Single, Pair, Triple, Column, Stagger, FiveColumn, FiveSplit }
 
 /** 蒙德里安通高切割几何规划结果。 */
 internal data class MondrianPlan(
     val mode: MondrianMode,
     val canvasHeightDp: Float,
-    /** Pair / Triple / Column：左碑宽。Stagger：上排左格宽。 */
+    /** Pair / Triple / Column / FiveColumn / FiveSplit：左碑或左列宽。Stagger：上排左格宽。 */
     val leftWidthDp: Float = 0f,
-    /** Pair / Triple / Column：右列宽。Stagger：上排右格宽。 */
+    /** Pair / Triple / Column / FiveColumn / FiveSplit：右列宽。Stagger：上排右格宽。 */
     val rightWidthDp: Float = 0f,
     /** Stagger：下排左格宽（放 04）。 */
     val bottomLeftWidthDp: Float = 0f,
     /** Stagger：下排右格宽（放 03）。 */
     val bottomRightWidthDp: Float = 0f,
-    /** Triple / Column：右列各段高度，顺序与 blocks[1..] 一致。 */
+    /** FiveSplit：左列各段高度，顺序与 blocks[0..1] 一致。 */
+    val leftStackHeightsDp: List<Float> = emptyList(),
+    /** Triple / Column / FiveColumn / FiveSplit：右列各段高度，顺序与右列块一致。 */
     val rightStackHeightsDp: List<Float> = emptyList(),
     val topRowHeightDp: Float = 0f,
     val bottomRowHeightDp: Float = 0f,
@@ -104,8 +108,62 @@ internal data class MondrianPlan(
 /** 蒙德里安格内三级信息密度档位。 */
 internal enum class MosaicDensity { Hero, Standard, Compact }
 
-internal const val MOSAIC_MIN_COLUMN_DP = 112f
+internal const val MOSAIC_RIGHT_MIN_DP = 118f
+internal const val MOSAIC_RIGHT_MAX_DP = 156f
+internal const val MOSAIC_RIGHT_FRACTION = 0.40f
 internal const val MOSAIC_MIN_CELL_HEIGHT_DP = 48f
+
+/** 计算画布可用的最大视口高度（扣除标题行、收入条、底部汇总与可选备份提醒）。 */
+internal fun availableCanvasHeightDp(
+    viewportHeightDp: Float,
+    fontScale: Float,
+    showBackupReminder: Boolean,
+): Float {
+    val scale = fontScale.coerceAtLeast(1f)
+    val chrome = 28f + // 滚动区上下 padding 14 × 2
+        18f * scale + // 标题行 bodyStrong lineHeight 18
+        10f + // 标题与画布间距
+        12f + // 画布与收入条间距
+        (20f + 18f * scale + 2f) + // 收入条：上下 padding 10 × 2 + 行高 + 边框
+        12f + // 收入条与底部汇总间距
+        (1f + 6f + 8f + 16f * scale + 12f) + // 底部汇总：分割线、间距、上下 padding、行高、底部 padding
+        (if (showBackupReminder) 10f + 16f + 16f * scale + 2f else 0f)
+    return (viewportHeightDp - chrome).coerceAtLeast(0f)
+}
+
+/** 根据模式、可用高度与字号缩放计算蒙德里安画布高度（受各模式上下限约束）。 */
+internal fun mosaicCanvasHeightDp(
+    mode: MondrianMode,
+    availableDp: Float,
+    fontScale: Float,
+): Float {
+    val (baseMin, baseMax) = when (mode) {
+        MondrianMode.Empty -> return 0f
+        MondrianMode.Single -> 144f to 240f
+        MondrianMode.Pair -> 168f to 300f
+        MondrianMode.Triple -> 208f to 400f
+        MondrianMode.Column -> 240f to 460f
+        MondrianMode.Stagger -> 203f to 420f
+        MondrianMode.FiveColumn -> 293f to 500f
+        MondrianMode.FiveSplit -> 240f to 460f
+    }
+    val scale = fontScale.coerceAtLeast(1f)
+    val minH = baseMin * scale
+    val maxH = maxOf(baseMax * scale, minH)
+    if (availableDp.isNaN()) return minH
+    return availableDp.coerceIn(minH, maxH)
+}
+
+/** 根据画布高度与字号缩放返回右列 / 堆叠列的最小段高。 */
+internal fun mosaicMinSegmentHeightDp(canvasHeightDp: Float, fontScale: Float): Float {
+    val scale = fontScale.coerceAtLeast(1f)
+    val base = canvasHeightDp / scale
+    return when {
+        base >= 360f -> 90f * scale
+        base >= 232f -> 72f * scale
+        else -> 60f * scale
+    }
+}
 
 /** 将 [totalDp] 按 [weights] 比例分配，保证每项不低于 [minDp] 且总和守恒。 */
 internal fun allocateWithMin(
@@ -150,6 +208,7 @@ internal fun planMondrianMosaic(
     shares: List<Float>,
     canvasWidthDp: Float,
     fontScale: Float = 1f,
+    availableCanvasHeightDp: Float = Float.NaN,
 ): MondrianPlan {
     if (shares.isEmpty()) {
         return MondrianPlan(mode = MondrianMode.Empty, canvasHeightDp = 0f)
@@ -158,31 +217,40 @@ internal fun planMondrianMosaic(
     val innerW = (canvasWidthDp - 2f).coerceAtLeast(0f)
     val splitW = (innerW - 1f).coerceAtLeast(0f)
 
+    fun adaptiveRightWidth(fraction: Float): Float =
+        (splitW * fraction)
+            .coerceIn(MOSAIC_RIGHT_MIN_DP, MOSAIC_RIGHT_MAX_DP)
+            .coerceAtMost((splitW - MOSAIC_RIGHT_MIN_DP).coerceAtLeast(0f))
+
     return when (shares.size) {
         1 -> MondrianPlan(
             mode = MondrianMode.Single,
-            canvasHeightDp = 144f * scale,
+            canvasHeightDp = mosaicCanvasHeightDp(MondrianMode.Single, availableCanvasHeightDp, scale),
             leftWidthDp = innerW,
         )
         2 -> {
-            val right = maxOf(MOSAIC_MIN_COLUMN_DP, splitW * shares[1])
+            val base = (splitW * MOSAIC_RIGHT_FRACTION)
+                .coerceIn(MOSAIC_RIGHT_MIN_DP, MOSAIC_RIGHT_MAX_DP)
+            val right = maxOf(base, splitW * shares[1])
+                .coerceAtMost((splitW - MOSAIC_RIGHT_MIN_DP).coerceAtLeast(0f))
             val left = (splitW - right).coerceAtLeast(0f)
             MondrianPlan(
                 mode = MondrianMode.Pair,
-                canvasHeightDp = 168f * scale,
+                canvasHeightDp = mosaicCanvasHeightDp(MondrianMode.Pair, availableCanvasHeightDp, scale),
                 leftWidthDp = left,
                 rightWidthDp = right,
             )
         }
         3 -> {
-            val canvasH = 208f * scale
-            val right = MOSAIC_MIN_COLUMN_DP
+            val canvasH = mosaicCanvasHeightDp(MondrianMode.Triple, availableCanvasHeightDp, scale)
+            val right = adaptiveRightWidth(MOSAIC_RIGHT_FRACTION)
             val left = (splitW - right).coerceAtLeast(0f)
-            val availableH = canvasH - 2f - 1f
+            val availableH = (canvasH - 2f - 1f).coerceAtLeast(0f)
+            val minSegH = minOf(mosaicMinSegmentHeightDp(canvasH, scale), availableH / 2f)
             val rightHeights = allocateWithMin(
                 weights = listOf(shares[1], shares[2]),
                 totalDp = availableH,
-                minDp = MOSAIC_MIN_CELL_HEIGHT_DP * scale,
+                minDp = minSegH,
             )
             MondrianPlan(
                 mode = MondrianMode.Triple,
@@ -192,20 +260,22 @@ internal fun planMondrianMosaic(
                 rightStackHeightsDp = rightHeights,
             )
         }
-        else -> {
+        4 -> {
             val first = shares[0]
             val second = shares[1]
             val stagger = first < 0.35f && (first - second) < 0.08f
             if (stagger) {
-                val topRowH = 104f * scale
-                val bottomRowH = 96f * scale
+                val canvasH = mosaicCanvasHeightDp(MondrianMode.Stagger, availableCanvasHeightDp, scale)
+                val inner = (canvasH - 3f).coerceAtLeast(0f)
+                val topRowH = inner * (104f / 200f)
+                val bottomRowH = inner - topRowH
                 val topLeft = splitW * 0.58f
                 val topRight = (splitW - topLeft).coerceAtLeast(0f)
                 val bottomLeft = splitW * 0.42f
                 val bottomRight = (splitW - bottomLeft).coerceAtLeast(0f)
                 MondrianPlan(
                     mode = MondrianMode.Stagger,
-                    canvasHeightDp = topRowH + bottomRowH + 3f,
+                    canvasHeightDp = canvasH,
                     leftWidthDp = topLeft,
                     rightWidthDp = topRight,
                     bottomLeftWidthDp = bottomLeft,
@@ -214,17 +284,67 @@ internal fun planMondrianMosaic(
                     bottomRowHeightDp = bottomRowH,
                 )
             } else {
-                val canvasH = 240f * scale
-                val right = MOSAIC_MIN_COLUMN_DP
+                val canvasH = mosaicCanvasHeightDp(MondrianMode.Column, availableCanvasHeightDp, scale)
+                val right = adaptiveRightWidth(MOSAIC_RIGHT_FRACTION)
                 val left = (splitW - right).coerceAtLeast(0f)
-                val availableH = canvasH - 2f - 2f
+                val availableH = (canvasH - 2f - 2f).coerceAtLeast(0f)
+                val minSegH = minOf(mosaicMinSegmentHeightDp(canvasH, scale), availableH / 3f)
                 val rightHeights = allocateWithMin(
                     weights = listOf(shares[1], shares[2], shares[3]),
                     totalDp = availableH,
-                    minDp = MOSAIC_MIN_CELL_HEIGHT_DP * scale,
+                    minDp = minSegH,
                 )
                 MondrianPlan(
                     mode = MondrianMode.Column,
+                    canvasHeightDp = canvasH,
+                    leftWidthDp = left,
+                    rightWidthDp = right,
+                    rightStackHeightsDp = rightHeights,
+                )
+            }
+        }
+        else -> {
+            val first = shares[0]
+            val second = shares[1]
+            val fiveSplit = first < 0.35f && (first - second) < 0.08f
+            if (fiveSplit) {
+                val canvasH = mosaicCanvasHeightDp(MondrianMode.FiveSplit, availableCanvasHeightDp, scale)
+                val right = adaptiveRightWidth(0.44f)
+                val left = (splitW - right).coerceAtLeast(0f)
+                val leftAvailableH = (canvasH - 3f).coerceAtLeast(0f)
+                val rightAvailableH = (canvasH - 4f).coerceAtLeast(0f)
+                val baseMinSeg = mosaicMinSegmentHeightDp(canvasH, scale)
+                val leftHeights = allocateWithMin(
+                    weights = listOf(shares[0], shares[1]),
+                    totalDp = leftAvailableH,
+                    minDp = minOf(baseMinSeg, leftAvailableH / 2f),
+                )
+                val rightHeights = allocateWithMin(
+                    weights = listOf(shares[2], shares[3], shares[4]),
+                    totalDp = rightAvailableH,
+                    minDp = minOf(baseMinSeg, rightAvailableH / 3f),
+                )
+                MondrianPlan(
+                    mode = MondrianMode.FiveSplit,
+                    canvasHeightDp = canvasH,
+                    leftWidthDp = left,
+                    rightWidthDp = right,
+                    leftStackHeightsDp = leftHeights,
+                    rightStackHeightsDp = rightHeights,
+                )
+            } else {
+                val canvasH = mosaicCanvasHeightDp(MondrianMode.FiveColumn, availableCanvasHeightDp, scale)
+                val right = adaptiveRightWidth(MOSAIC_RIGHT_FRACTION)
+                val left = (splitW - right).coerceAtLeast(0f)
+                val availableH = (canvasH - 2f - 3f).coerceAtLeast(0f)
+                val minSegH = minOf(mosaicMinSegmentHeightDp(canvasH, scale), availableH / 4f)
+                val rightHeights = allocateWithMin(
+                    weights = listOf(shares[1], shares[2], shares[3], shares[4]),
+                    totalDp = availableH,
+                    minDp = minSegH,
+                )
+                MondrianPlan(
+                    mode = MondrianMode.FiveColumn,
                     canvasHeightDp = canvasH,
                     leftWidthDp = left,
                     rightWidthDp = right,
@@ -314,171 +434,185 @@ fun OverviewContent(
                     .fillMaxWidth()
                     .background(tokens.colors.canvasStone),
             ) {
-                Column(
+                BoxWithConstraints(
                     modifier = Modifier
-                        .weight(1f)
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                        .weight(1f),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Bottom,
-                    ) {
-                        Text(
-                            text = "本周支出权重",
-                            style = tokens.typography.bodyStrong,
-                            color = tokens.colors.inkPrimary,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.alignByBaseline(),
-                        )
-                        Text(
-                            text = state.weeklyExpenseSummary,
-                            style = tokens.typography.metaMono,
-                            color = tokens.colors.inkSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.alignByBaseline(),
-                        )
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-
-                    if (state.weightBlocks.isEmpty()) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = tokens.shapes.sharp,
-                            color = tokens.colors.paperPure,
-                            border = BorderStroke(tokens.dimens.borderCard, tokens.colors.cardBorder),
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 22.dp),
-                            ) {
-                                Text(
-                                    text = "本周还没有支出",
-                                    style = tokens.typography.bodyStrong,
-                                    color = tokens.colors.inkPrimary,
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = "点左侧「记」记下第一笔开销。",
-                                    style = tokens.typography.metaMono,
-                                    color = tokens.colors.inkMuted,
-                                )
-                            }
-                        }
-                    } else {
-                        val fontScale = LocalDensity.current.fontScale
-                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                            val plan = planMondrianMosaic(
-                                shares = state.weightBlocks.map { it.shareFraction },
-                                canvasWidthDp = maxWidth.value,
-                                fontScale = fontScale,
-                            )
-                            MondrianMosaic(
-                                blocks = state.weightBlocks,
-                                plan = plan,
-                                isOverBudget = state.isOverBudget,
-                                onBlockClick = onBlockClick,
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(12.dp))
-
-                    IncomeSummaryStrip(
-                        label = state.weeklyIncomeLabel,
-                        amount = state.weeklyIncomeAmount,
-                        onClick = onIncomeClick,
+                    val viewportHeightDp = maxHeight.value
+                    val fontScale = LocalDensity.current.fontScale
+                    val availableCanvasH = availableCanvasHeightDp(
+                        viewportHeightDp = viewportHeightDp,
+                        fontScale = fontScale,
+                        showBackupReminder = state.showBackupReminder,
                     )
-                }
-
-                // 固定锚定在画布底端（紧贴持有资金栏上方），消除支出较少时的大片空白
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
-                ) {
-                    HorizontalDivider(color = tokens.colors.dividerSubtle)
-                    Spacer(Modifier.height(6.dp))
-
-                    Row(
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onFooterSummaryClick)
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
                     ) {
-                        Text(
-                            text = state.footerLeftText,
-                            style = tokens.typography.metaMono,
-                            color = tokens.colors.inkSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(8.dp))
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Bottom,
                         ) {
                             Text(
-                                text = state.footerRightNetText,
-                                style = tokens.typography.metaMono.copy(fontWeight = FontWeight.Bold),
+                                text = "本周支出权重",
+                                style = tokens.typography.bodyStrong,
                                 color = tokens.colors.inkPrimary,
                                 maxLines = 1,
                                 softWrap = false,
+                                modifier = Modifier.alignByBaseline(),
                             )
                             Text(
-                                text = "›",
+                                text = state.weeklyExpenseSummary,
                                 style = tokens.typography.metaMono,
-                                color = tokens.colors.inkMuted,
+                                color = tokens.colors.inkSecondary,
                                 maxLines = 1,
-                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.alignByBaseline(),
                             )
                         }
-                    }
 
-                    if (state.showBackupReminder) {
                         Spacer(Modifier.height(10.dp))
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = tokens.shapes.sharp,
-                            color = tokens.colors.paperPure,
-                            border = BorderStroke(tokens.dimens.borderCard, tokens.colors.cardBorder),
+
+                        if (state.weightBlocks.isEmpty()) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = tokens.shapes.sharp,
+                                color = tokens.colors.paperPure,
+                                border = BorderStroke(tokens.dimens.borderCard, tokens.colors.cardBorder),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 22.dp),
+                                ) {
+                                    Text(
+                                        text = "本周还没有支出",
+                                        style = tokens.typography.bodyStrong,
+                                        color = tokens.colors.inkPrimary,
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = "点左侧「记」记下第一笔开销。",
+                                        style = tokens.typography.metaMono,
+                                        color = tokens.colors.inkMuted,
+                                    )
+                                }
+                            }
+                        } else {
+                            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                val plan = planMondrianMosaic(
+                                    shares = state.weightBlocks.map { it.shareFraction },
+                                    canvasWidthDp = maxWidth.value,
+                                    fontScale = fontScale,
+                                    availableCanvasHeightDp = availableCanvasH,
+                                )
+                                MondrianMosaic(
+                                    blocks = state.weightBlocks,
+                                    plan = plan,
+                                    isOverBudget = state.isOverBudget,
+                                    onBlockClick = onBlockClick,
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
+
+                        IncomeSummaryStrip(
+                            label = state.weeklyIncomeLabel,
+                            amount = state.weeklyIncomeAmount,
+                            onClick = onIncomeClick,
+                        )
+
+                        Spacer(Modifier.height(12.dp))
+
+                        // 底部汇总（含备份提醒）：随内容排布，高屏由画布吸收空白，小屏可滚动到达
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp),
                         ) {
+                            HorizontalDivider(color = tokens.colors.dividerSubtle)
+                            Spacer(Modifier.height(6.dp))
+
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    .clickable(onClick = onFooterSummaryClick)
+                                    .padding(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Text(
-                                    text = "超过 14 天未备份",
+                                    text = state.footerLeftText,
                                     style = tokens.typography.metaMono,
                                     color = tokens.colors.inkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
-                                Text(
-                                    text = "去备份",
-                                    style = tokens.typography.metaStrong.copy(
-                                        textDecoration = TextDecoration.Underline,
-                                    ),
-                                    color = tokens.colors.inkPrimary,
-                                    modifier = Modifier.clickable(onClick = onOpenBackup),
-                                )
-                                Text(
-                                    text = "忽略",
-                                    style = tokens.typography.metaMono,
-                                    color = tokens.colors.inkMuted,
-                                    modifier = Modifier.clickable(onClick = onDismissBackup),
-                                )
+                                Spacer(Modifier.width(8.dp))
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = state.footerRightNetText,
+                                        style = tokens.typography.metaMono.copy(fontWeight = FontWeight.Bold),
+                                        color = tokens.colors.inkPrimary,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                    Text(
+                                        text = "›",
+                                        style = tokens.typography.metaMono,
+                                        color = tokens.colors.inkMuted,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                            }
+
+                            if (state.showBackupReminder) {
+                                Spacer(Modifier.height(10.dp))
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = tokens.shapes.sharp,
+                                    color = tokens.colors.paperPure,
+                                    border = BorderStroke(tokens.dimens.borderCard, tokens.colors.cardBorder),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Text(
+                                            text = "超过 14 天未备份",
+                                            style = tokens.typography.metaMono,
+                                            color = tokens.colors.inkSecondary,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = "去备份",
+                                            style = tokens.typography.metaStrong.copy(
+                                                textDecoration = TextDecoration.Underline,
+                                            ),
+                                            color = tokens.colors.inkPrimary,
+                                            modifier = Modifier.clickable(onClick = onOpenBackup),
+                                        )
+                                        Text(
+                                            text = "忽略",
+                                            style = tokens.typography.metaMono,
+                                            color = tokens.colors.inkMuted,
+                                            modifier = Modifier.clickable(onClick = onDismissBackup),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -983,7 +1117,7 @@ private fun MondrianMosaic(
                 val rightBlock = blocks[1]
                 val rightDensity = mosaicDensity(
                     rank = 1,
-                    contentWidthDp = plan.rightWidthDp - 12f,
+                    contentWidthDp = plan.rightWidthDp - 8f,
                     cellHeightDp = innerH,
                 )
                 MosaicSplitRow(
@@ -1012,18 +1146,25 @@ private fun MondrianMosaic(
                             cellWidthDp = plan.rightWidthDp,
                             minHeightDp = innerH,
                             isOverBudget = isOverBudget,
-                            horizontalPadStartDp = 6f,
-                            horizontalPadEndDp = 6f,
+                            horizontalPadStartDp = 4f,
+                            horizontalPadEndDp = 4f,
                             verticalPadDp = 6f,
                             onClick = { onBlockClick(rightBlock) },
                         )
                     },
                 )
             }
-            MondrianMode.Triple, MondrianMode.Column -> {
+            MondrianMode.Triple, MondrianMode.Column, MondrianMode.FiveColumn -> {
                 val innerH = (plan.canvasHeightDp - 2f).coerceAtLeast(MOSAIC_MIN_CELL_HEIGHT_DP)
                 val leftBlock = blocks[0]
                 val rightBlocks = blocks.drop(1).take(plan.rightStackHeightsDp.size)
+                val lastRank = rightBlocks.size
+                val bottomTileBg = when (lastRank) {
+                    1 -> tokens.colors.spineBackground
+                    2 -> tokens.colors.paperPure
+                    3 -> tokens.colors.surfaceMuted
+                    else -> tokens.colors.transferSurface
+                }
                 MosaicSplitRow(
                     rightWidthDp = plan.rightWidthDp,
                     minRowHeightDp = innerH,
@@ -1043,7 +1184,11 @@ private fun MondrianMosaic(
                         )
                     },
                     rightContent = {
-                        Column(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(bottomTileBg),
+                        ) {
                             rightBlocks.forEachIndexed { idx, block ->
                                 if (idx > 0) {
                                     HorizontalDivider(
@@ -1055,7 +1200,7 @@ private fun MondrianMosaic(
                                 val rank = idx + 1
                                 val density = mosaicDensity(
                                     rank = rank,
-                                    contentWidthDp = plan.rightWidthDp - 12f,
+                                    contentWidthDp = plan.rightWidthDp - 8f,
                                     cellHeightDp = cellH,
                                 )
                                 MosaicCell(
@@ -1065,8 +1210,8 @@ private fun MondrianMosaic(
                                     cellWidthDp = plan.rightWidthDp,
                                     minHeightDp = cellH,
                                     isOverBudget = isOverBudget,
-                                    horizontalPadStartDp = 6f,
-                                    horizontalPadEndDp = 6f,
+                                    horizontalPadStartDp = 4f,
+                                    horizontalPadEndDp = 4f,
                                     verticalPadDp = 6f,
                                     onClick = { onBlockClick(block) },
                                     modifier = Modifier.fillMaxWidth(),
@@ -1088,12 +1233,12 @@ private fun MondrianMosaic(
                 )
                 val topRightDensity = mosaicDensity(
                     rank = 1,
-                    contentWidthDp = plan.rightWidthDp - 12f,
+                    contentWidthDp = plan.rightWidthDp - 8f,
                     cellHeightDp = plan.topRowHeightDp,
                 )
                 val bottomLeftDensity = mosaicDensity(
                     rank = 3,
-                    contentWidthDp = plan.bottomLeftWidthDp - 12f,
+                    contentWidthDp = plan.bottomLeftWidthDp - 8f,
                     cellHeightDp = plan.bottomRowHeightDp,
                 )
                 val bottomRightDensity = mosaicDensity(
@@ -1128,8 +1273,8 @@ private fun MondrianMosaic(
                                 cellWidthDp = plan.rightWidthDp,
                                 minHeightDp = plan.topRowHeightDp,
                                 isOverBudget = isOverBudget,
-                                horizontalPadStartDp = 6f,
-                                horizontalPadEndDp = 6f,
+                                horizontalPadStartDp = 4f,
+                                horizontalPadEndDp = 4f,
                                 verticalPadDp = 6f,
                                 onClick = { onBlockClick(b1) },
                             )
@@ -1151,8 +1296,8 @@ private fun MondrianMosaic(
                                 cellWidthDp = plan.bottomLeftWidthDp,
                                 minHeightDp = plan.bottomRowHeightDp,
                                 isOverBudget = isOverBudget,
-                                horizontalPadStartDp = 6f,
-                                horizontalPadEndDp = 6f,
+                                horizontalPadStartDp = 4f,
+                                horizontalPadEndDp = 4f,
                                 verticalPadDp = 6f,
                                 onClick = { onBlockClick(b3) },
                             )
@@ -1173,6 +1318,95 @@ private fun MondrianMosaic(
                         },
                     )
                 }
+            }
+            MondrianMode.FiveSplit -> {
+                val innerH = (plan.canvasHeightDp - 2f).coerceAtLeast(MOSAIC_MIN_CELL_HEIGHT_DP)
+                val leftBlocks = blocks.take(2)
+                val rightBlocks = blocks.drop(2).take(3)
+                MosaicSplitRow(
+                    rightWidthDp = plan.rightWidthDp,
+                    minRowHeightDp = innerH,
+                    lineColor = lineColor,
+                    leftContent = {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(tokens.colors.spineBackground),
+                        ) {
+                            leftBlocks.forEachIndexed { idx, block ->
+                                if (idx > 0) {
+                                    HorizontalDivider(
+                                        thickness = lineWidth,
+                                        color = lineColor,
+                                    )
+                                }
+                                val cellH = plan.leftStackHeightsDp.getOrElse(idx) {
+                                    innerH / leftBlocks.size.coerceAtLeast(1)
+                                }
+                                val density = if (idx == 0) {
+                                    MosaicDensity.Hero
+                                } else {
+                                    mosaicDensity(
+                                        rank = idx,
+                                        contentWidthDp = plan.leftWidthDp - 24f,
+                                        cellHeightDp = cellH,
+                                    )
+                                }
+                                MosaicCell(
+                                    block = block,
+                                    rank = idx,
+                                    density = density,
+                                    cellWidthDp = plan.leftWidthDp,
+                                    minHeightDp = cellH,
+                                    isOverBudget = isOverBudget,
+                                    horizontalPadStartDp = 12f,
+                                    horizontalPadEndDp = 12f,
+                                    verticalPadDp = 6f,
+                                    onClick = { onBlockClick(block) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    },
+                    rightContent = {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(tokens.colors.transferSurface),
+                        ) {
+                            rightBlocks.forEachIndexed { idx, block ->
+                                if (idx > 0) {
+                                    HorizontalDivider(
+                                        thickness = lineWidth,
+                                        color = lineColor,
+                                    )
+                                }
+                                val cellH = plan.rightStackHeightsDp.getOrElse(idx) {
+                                    innerH / rightBlocks.size.coerceAtLeast(1)
+                                }
+                                val rank = idx + 2
+                                val density = mosaicDensity(
+                                    rank = rank,
+                                    contentWidthDp = plan.rightWidthDp - 8f,
+                                    cellHeightDp = cellH,
+                                )
+                                MosaicCell(
+                                    block = block,
+                                    rank = rank,
+                                    density = density,
+                                    cellWidthDp = plan.rightWidthDp,
+                                    minHeightDp = cellH,
+                                    isOverBudget = isOverBudget,
+                                    horizontalPadStartDp = 4f,
+                                    horizontalPadEndDp = 4f,
+                                    verticalPadDp = 6f,
+                                    onClick = { onBlockClick(block) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    },
+                )
             }
         }
     }
@@ -1269,7 +1503,8 @@ private fun MosaicCell(
         0 -> if (isOverBudget) tokens.colors.alertBlockFill else tokens.colors.volt
         1 -> tokens.colors.spineBackground
         2 -> tokens.colors.paperPure
-        else -> tokens.colors.surfaceMuted
+        3 -> tokens.colors.surfaceMuted
+        else -> tokens.colors.transferSurface
     }
     val primaryTextColor = when (rank) {
         0 -> if (isOverBudget) Color(0xFFFAFAFA) else tokens.colors.voltStroke
@@ -1292,6 +1527,11 @@ private fun MosaicCell(
     val localDensity = LocalDensity.current
     val contentWidthPx = with(localDensity) { contentWidthDp.dp.roundToPx() }
     val rankLabel = "0${rank + 1}"
+    val accessibilityDesc = if (block.isRemainder) {
+        "${block.title}，占本周支出 ${block.percentText}，${block.amountText}，查看本周流水"
+    } else {
+        "第${rank + 1}笔，${block.title}，占本周支出 ${block.percentText}，${block.amountText}"
+    }
 
     Column(
         modifier = modifier
@@ -1299,7 +1539,7 @@ private fun MosaicCell(
             .then(anchorModifier)
             .background(bgColor)
             .semantics(mergeDescendants = true) {
-                contentDescription = "第${rank + 1}笔，${block.title}，占本周支出 ${block.percentText}，${block.amountText}"
+                contentDescription = accessibilityDesc
             }
             .clickable(role = Role.Button, onClick = onClick)
             .padding(
@@ -1393,82 +1633,69 @@ private fun MosaicCell(
                     }
                 }
             }
-            MosaicDensity.Standard -> {
+            MosaicDensity.Standard, MosaicDensity.Compact -> {
+                val fontScale = localDensity.fontScale.coerceAtLeast(1f)
+                val titleMaxLines = if (minHeightDp >= 90f * fontScale) 2 else 1
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = rankLabel,
+                        text = if (block.isRemainder) "其余" else rankLabel,
                         style = tokens.typography.metaMono,
                         color = secondaryTextColor,
                         maxLines = 1,
                         softWrap = false,
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = block.title,
-                        style = tokens.typography.bodyStrong,
-                        color = primaryTextColor,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = block.percentText,
-                        style = tokens.typography.metaMono,
-                        color = secondaryTextColor,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
+                    if (block.isRemainder) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = block.percentText,
+                                style = tokens.typography.metaMono,
+                                color = secondaryTextColor,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                            Text(
+                                text = "›",
+                                style = tokens.typography.metaMono,
+                                color = secondaryTextColor,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = block.percentText,
+                            style = tokens.typography.metaMono,
+                            color = secondaryTextColor,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
+
+                Spacer(Modifier.height(4.dp))
+
+                Text(
+                    text = block.title,
+                    style = tokens.typography.bodyStrong,
+                    color = primaryTextColor,
+                    maxLines = titleMaxLines,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(),
+                )
 
                 Spacer(Modifier.height(4.dp))
 
                 MosaicAmount(
                     amountText = block.amountText,
                     density = MosaicDensity.Standard,
-                    availableWidthPx = contentWidthPx,
-                    color = primaryTextColor,
-                )
-            }
-            MosaicDensity.Compact -> {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = rankLabel,
-                        style = tokens.typography.metaMono,
-                        color = secondaryTextColor,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = block.percentText,
-                        style = tokens.typography.metaMono,
-                        color = secondaryTextColor,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = block.title,
-                        style = tokens.typography.bodyStrong,
-                        color = primaryTextColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-
-                MosaicAmount(
-                    amountText = block.amountText,
-                    density = MosaicDensity.Compact,
                     availableWidthPx = contentWidthPx,
                     color = primaryTextColor,
                 )

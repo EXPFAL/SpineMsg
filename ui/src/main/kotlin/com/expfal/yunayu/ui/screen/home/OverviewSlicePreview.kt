@@ -116,29 +116,75 @@ fun OverviewOverBudgetPreview() {
     }
 }
 
+private fun sampleSkewedOverviewState(): OverviewUiState = sampleNormalOverviewState().copy(
+    weekCode = "W53",
+    heroInt = "221",
+    heroDecimal = ".51",
+    monthRemainingOrOverBadge = "月剩 ¥2,569.00",
+    weeklyExpenseSummary = "¥277.70 · 5 笔",
+    weightBlocks = listOf(
+        ExpenseWeightBlock("订阅：Google AI Pro", "49%", "-¥135.00", 0.49f, weightRatio = 49f, shareFraction = 0.49f),
+        ExpenseWeightBlock("晚餐 KFC", "32%", "-¥89.70", 0.32f, weightRatio = 32f, shareFraction = 0.32f),
+        ExpenseWeightBlock("追放 月卡", "11%", "-¥30.00", 0.11f, weightRatio = 12f, shareFraction = 0.11f),
+        ExpenseWeightBlock("午餐 青椒肉丝盖饭", "6%", "-¥16.00", 0.06f, weightRatio = 6f, shareFraction = 0.06f),
+    ),
+    weeklyIncomeAmount = "+¥3.31",
+    footerLeftText = "本周共计 6 笔收支",
+    footerRightNetText = "净 -¥274.39",
+    heldTotalText = "¥607.31",
+)
+
+private fun sampleFiveOverviewState(): OverviewUiState = sampleSkewedOverviewState().copy(
+    weightBlocks = listOf(
+        ExpenseWeightBlock(
+            title = "订阅：Google AI Pro",
+            percentText = "49%",
+            amountText = "-¥135.00",
+            barFraction = 13500f / 27770f,
+            weightRatio = 49f,
+            shareFraction = 13500f / 27770f,
+        ),
+        ExpenseWeightBlock(
+            title = "晚餐 KFC",
+            percentText = "32%",
+            amountText = "-¥89.70",
+            barFraction = 8970f / 27770f,
+            weightRatio = 32f,
+            shareFraction = 8970f / 27770f,
+        ),
+        ExpenseWeightBlock(
+            title = "追放 月卡",
+            percentText = "11%",
+            amountText = "-¥30.00",
+            barFraction = 3000f / 27770f,
+            weightRatio = 12f,
+            shareFraction = 3000f / 27770f,
+        ),
+        ExpenseWeightBlock(
+            title = "午餐 青椒肉丝盖饭",
+            percentText = "6%",
+            amountText = "-¥16.00",
+            barFraction = 1600f / 27770f,
+            weightRatio = 12f,
+            shareFraction = 1600f / 27770f,
+        ),
+        ExpenseWeightBlock(
+            title = "便利店矿泉水",
+            percentText = "2%",
+            amountText = "-¥7.00",
+            barFraction = 0.05f,
+            weightRatio = 12f,
+            shareFraction = 700f / 27770f,
+        ),
+    ),
+)
+
 @Preview(widthDp = 372, heightDp = 760, showBackground = true)
 @Composable
 fun OverviewSkewedWeightsPreview() {
-    val skewed = sampleNormalOverviewState().copy(
-        weekCode = "W53",
-        heroInt = "221",
-        heroDecimal = ".51",
-        monthRemainingOrOverBadge = "月剩 ¥2,569.00",
-        weeklyExpenseSummary = "¥277.70 · 5 笔",
-        weightBlocks = listOf(
-            ExpenseWeightBlock("订阅：Google AI Pro", "49%", "-¥135.00", 0.49f, weightRatio = 49f, shareFraction = 0.49f),
-            ExpenseWeightBlock("晚餐 KFC", "32%", "-¥89.70", 0.32f, weightRatio = 32f, shareFraction = 0.32f),
-            ExpenseWeightBlock("追放 月卡", "11%", "-¥30.00", 0.11f, weightRatio = 12f, shareFraction = 0.11f),
-            ExpenseWeightBlock("午餐 青椒肉丝盖饭", "6%", "-¥16.00", 0.06f, weightRatio = 6f, shareFraction = 0.06f),
-        ),
-        weeklyIncomeAmount = "+¥3.31",
-        footerLeftText = "本周共计 6 笔收支",
-        footerRightNetText = "净 -¥274.39",
-        heldTotalText = "¥607.31",
-    )
     YunayuTheme(darkTheme = false) {
         OverviewContent(
-            state = skewed,
+            state = sampleSkewedOverviewState(),
             onNavSelect = {},
             onBlockClick = {},
             onToggleFunds = {},
@@ -353,6 +399,148 @@ fun OverviewEmptyPreview() {
             onNavSelect = {},
             onBlockClick = {},
             onToggleFunds = {},
+        )
+    }
+}
+
+@Preview(widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun OverviewMosaicTallK80Preview() {
+    YunayuTheme(darkTheme = false) {
+        OverviewContent(
+            state = sampleSkewedOverviewState(),
+            onNavSelect = {},
+            onBlockClick = {},
+            onToggleFunds = {},
+        )
+    }
+}
+
+@Preview(widthDp = 360, heightDp = 640, showBackground = true)
+@Composable
+fun OverviewMosaicCompactScrollPreview() {
+    YunayuTheme(darkTheme = false) {
+        OverviewContent(
+            state = sampleSkewedOverviewState(),
+            onNavSelect = {},
+            onBlockClick = {},
+            onToggleFunds = {},
+        )
+    }
+}
+
+@Preview(widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun OverviewMosaicTallEvenPreview() {
+    YunayuTheme(darkTheme = false) {
+        OverviewContent(
+            state = sampleEvenOverviewState(),
+            onNavSelect = {},
+            onBlockClick = {},
+            onToggleFunds = {},
+        )
+    }
+}
+
+@Preview(widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun OverviewMosaicTallBackupPreview() {
+    YunayuTheme(darkTheme = false) {
+        OverviewContent(
+            state = sampleSkewedOverviewState().copy(showBackupReminder = true),
+            onNavSelect = {},
+            onBlockClick = {},
+            onToggleFunds = {},
+        )
+    }
+}
+
+@Preview(widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun OverviewMosaicFiveTallPreview() {
+    YunayuTheme(darkTheme = false) {
+        OverviewContent(
+            state = sampleFiveOverviewState(),
+            onNavSelect = {},
+            onBlockClick = {},
+            onToggleFunds = {},
+        )
+    }
+}
+
+@Preview(widthDp = 360, heightDp = 640, showBackground = true)
+@Composable
+fun OverviewMosaicFiveCompactPreview() {
+    YunayuTheme(darkTheme = false) {
+        OverviewContent(
+            state = sampleFiveOverviewState(),
+            onNavSelect = {},
+            onBlockClick = {},
+            onToggleFunds = {},
+        )
+    }
+}
+
+@Preview(widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun OverviewMosaicRemainderPreview() {
+    val base = sampleFiveOverviewState()
+    val state = base.copy(
+        weeklyExpenseSummary = "¥277.70 · 7 笔",
+        weightBlocks = base.weightBlocks.dropLast(1) + ExpenseWeightBlock(
+            title = "其余 3 笔",
+            percentText = "2%",
+            amountText = "-¥7.00",
+            barFraction = 0.05f,
+            weightRatio = 12f,
+            shareFraction = 700f / 27770f,
+            isRemainder = true,
+            remainderCount = 3,
+        ),
+    )
+    YunayuTheme(darkTheme = false) {
+        OverviewContent(
+            state = state,
+            onNavSelect = {},
+            onBlockClick = {},
+            onToggleFunds = {},
+        )
+    }
+}
+
+@Preview(widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun OverviewMosaicFiveEvenPreview() {
+    val state = sampleNormalOverviewState().copy(
+        weeklyExpenseSummary = "¥500.00 · 5 笔",
+        weightBlocks = listOf(
+            ExpenseWeightBlock("超市采买", "24%", "-¥120.00", 0.24f, weightRatio = 24f, shareFraction = 0.24f),
+            ExpenseWeightBlock("午餐定食", "22%", "-¥110.00", 0.22f, weightRatio = 22f, shareFraction = 0.22f),
+            ExpenseWeightBlock("打车出行", "20%", "-¥100.00", 0.20f, weightRatio = 20f, shareFraction = 0.20f),
+            ExpenseWeightBlock("咖啡甜点", "18%", "-¥90.00", 0.18f, weightRatio = 18f, shareFraction = 0.18f),
+            ExpenseWeightBlock("日常杂货", "16%", "-¥80.00", 0.16f, weightRatio = 16f, shareFraction = 0.16f),
+        ),
+    )
+    YunayuTheme(darkTheme = false) {
+        OverviewContent(
+            state = state,
+            onNavSelect = {},
+            onBlockClick = {},
+            onToggleFunds = {},
+        )
+    }
+}
+
+@Preview(widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun OverviewMosaicFiveDarkPreview() {
+    YunayuTheme(darkTheme = true) {
+        OverviewContent(
+            state = sampleFiveOverviewState(),
+            onNavSelect = {},
+            onBlockClick = {},
+            onToggleFunds = {},
+            isDarkTheme = true,
         )
     }
 }
