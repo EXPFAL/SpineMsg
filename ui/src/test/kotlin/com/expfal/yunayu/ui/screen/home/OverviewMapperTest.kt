@@ -5,9 +5,11 @@ import com.expfal.yunayu.domain.model.MonthlyBudgetSnapshot
 import com.expfal.yunayu.domain.model.RecentTransaction
 import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.ui.screen.budget.MonthlyBudgetUiState
+import com.expfal.yunayu.ui.screen.stream.StreamDrillRequest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.time.LocalDate
@@ -132,11 +134,11 @@ class OverviewMapperTest {
     }
 
     @Test
-    fun `planMondrianMosaic keeps right column at least 112dp for 80-20 pair`() {
+    fun `planMondrianMosaic keeps right column at least 118dp for 80-20 pair`() {
         val plan = planMondrianMosaic(listOf(0.80f, 0.20f), canvasWidthDp = 284f)
         assertEquals(MondrianMode.Pair, plan.mode)
-        assertEquals(112f, plan.rightWidthDp, 0.1f)
-        assertEquals(169f, plan.leftWidthDp, 0.1f)
+        assertEquals(118f, plan.rightWidthDp, 0.1f)
+        assertEquals(163f, plan.leftWidthDp, 0.1f)
     }
 
     @Test
@@ -154,6 +156,7 @@ class OverviewMapperTest {
         assertEquals(208f, plan.canvasHeightDp, 0.1f)
         assertEquals(2, plan.rightStackHeightsDp.size)
         assertEquals(206f, plan.rightStackHeightsDp.sum() + 1f, 0.1f)
+        assertTrue(plan.rightStackHeightsDp.all { it + 0.01f >= 72f })
     }
 
     @Test
@@ -161,9 +164,9 @@ class OverviewMapperTest {
         val plan = planMondrianMosaic(listOf(0.72f, 0.16f, 0.08f, 0.04f), canvasWidthDp = 284f)
         assertEquals(MondrianMode.Column, plan.mode)
         assertEquals(3, plan.rightStackHeightsDp.size)
-        assertEquals(125.3f, plan.rightStackHeightsDp[0], 0.1f)
-        assertEquals(62.7f, plan.rightStackHeightsDp[1], 0.1f)
-        assertEquals(48.0f, plan.rightStackHeightsDp[2], 0.1f)
+        assertEquals(92.0f, plan.rightStackHeightsDp[0], 0.1f)
+        assertEquals(72.0f, plan.rightStackHeightsDp[1], 0.1f)
+        assertEquals(72.0f, plan.rightStackHeightsDp[2], 0.1f)
     }
 
     @Test
@@ -270,5 +273,325 @@ class OverviewMapperTest {
         assertTrue(thuBar.isToday)
         assertEquals(thursday.atStartOfDay(zone).toInstant().toEpochMilli(), thuBar.startMs)
         assertEquals(thursday.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(), thuBar.endMs)
+    }
+
+    @Test
+    fun `right column scales to 40 percent on wide canvas`() {
+        val plan = planMondrianMosaic(listOf(0.49f, 0.32f, 0.11f, 0.08f), canvasWidthDp = 336f)
+        assertEquals(MondrianMode.Column, plan.mode)
+        assertEquals(133.2f, plan.rightWidthDp, 0.1f)
+        assertEquals(199.8f, plan.leftWidthDp, 0.1f)
+    }
+
+    @Test
+    fun `right column keeps 118dp minimum on 360dp canvas`() {
+        val colPlan = planMondrianMosaic(listOf(0.49f, 0.32f, 0.11f, 0.08f), canvasWidthDp = 284f)
+        assertEquals(118f, colPlan.rightWidthDp, 0.01f)
+
+        val triplePlan = planMondrianMosaic(listOf(0.60f, 0.25f, 0.15f), canvasWidthDp = 284f)
+        assertEquals(118f, triplePlan.rightWidthDp, 0.01f)
+    }
+
+    @Test
+    fun `right column is capped at 156dp`() {
+        val plan = planMondrianMosaic(listOf(0.49f, 0.32f, 0.11f, 0.08f), canvasWidthDp = 600f)
+        assertEquals(156f, plan.rightWidthDp, 0.01f)
+    }
+
+    @Test
+    fun `column canvas grows with available height up to 460`() {
+        val midPlan = planMondrianMosaic(
+            shares = listOf(0.49f, 0.32f, 0.11f, 0.08f),
+            canvasWidthDp = 336f,
+            availableCanvasHeightDp = 409f,
+        )
+        assertEquals(409f, midPlan.canvasHeightDp, 0.1f)
+
+        val maxPlan = planMondrianMosaic(
+            shares = listOf(0.49f, 0.32f, 0.11f, 0.08f),
+            canvasWidthDp = 336f,
+            availableCanvasHeightDp = 505f,
+        )
+        assertEquals(460f, maxPlan.canvasHeightDp, 0.1f)
+    }
+
+    @Test
+    fun `column canvas never shrinks below 240`() {
+        val plan = planMondrianMosaic(
+            shares = listOf(0.49f, 0.32f, 0.11f, 0.08f),
+            canvasWidthDp = 284f,
+            availableCanvasHeightDp = 180f,
+        )
+        assertEquals(240f, plan.canvasHeightDp, 0.1f)
+    }
+
+    @Test
+    fun `stagger rows keep 104 to 96 ratio when canvas grows`() {
+        val plan = planMondrianMosaic(
+            shares = listOf(0.28f, 0.26f, 0.24f, 0.22f),
+            canvasWidthDp = 336f,
+            availableCanvasHeightDp = 400f,
+        )
+        assertEquals(MondrianMode.Stagger, plan.mode)
+        assertEquals(400f, plan.canvasHeightDp, 0.1f)
+        assertEquals(206.44f, plan.topRowHeightDp, 0.1f)
+        assertEquals(190.56f, plan.bottomRowHeightDp, 0.1f)
+    }
+
+    @Test
+    fun `min segment height is 72 at canvas 240 and 90 at canvas 460`() {
+        assertEquals(60f, mosaicMinSegmentHeightDp(208f, 1f), 0.01f)
+        assertEquals(72f, mosaicMinSegmentHeightDp(240f, 1f), 0.01f)
+        assertEquals(90f, mosaicMinSegmentHeightDp(460f, 1f), 0.01f)
+    }
+
+    @Test
+    fun `available canvas height subtracts chrome`() {
+        val withoutBackup = availableCanvasHeightDp(
+            viewportHeightDp = 560f,
+            fontScale = 1f,
+            showBackupReminder = false,
+        )
+        assertEquals(397f, withoutBackup, 0.1f)
+
+        val withBackup = availableCanvasHeightDp(
+            viewportHeightDp = 560f,
+            fontScale = 1f,
+            showBackupReminder = true,
+        )
+        assertEquals(353f, withBackup, 0.1f)
+    }
+
+    @Test
+    fun `fontScale above 1 scales minimum canvas height`() {
+        val plan = planMondrianMosaic(
+            shares = listOf(0.49f, 0.32f, 0.11f, 0.08f),
+            canvasWidthDp = 284f,
+            fontScale = 1.3f,
+            availableCanvasHeightDp = 100f,
+        )
+        assertEquals(312f, plan.canvasHeightDp, 0.1f)
+    }
+
+    @Test
+    fun `five expenses are all mapped individually`() {
+        val homeState = HomeUiState(
+            loading = false,
+            accountsReady = true,
+            heldCents = 100_000L,
+            recent = listOf(
+                RecentTransaction(1L, 13_500L, TransactionType.EXPENSE, "订阅", millis(thursday), "订阅：Google AI Pro"),
+                RecentTransaction(2L, 8_970L, TransactionType.EXPENSE, "餐饮", millis(thursday), "晚餐 KFC"),
+                RecentTransaction(3L, 3_000L, TransactionType.EXPENSE, "娱乐", millis(thursday), "追放 月卡"),
+                RecentTransaction(4L, 1_600L, TransactionType.EXPENSE, "餐饮", millis(thursday), "午餐 青椒肉丝盖饭"),
+                RecentTransaction(5L, 700L, TransactionType.EXPENSE, "日用", millis(thursday), "矿泉水"),
+            ),
+        )
+        val budgetState = MonthlyBudgetUiState(loading = false, budgetCents = 0L, snapshot = null)
+        val result = mapToOverviewUiState(homeState, budgetState, fundsExpanded = false, today = thursday, zoneId = zone)
+
+        assertEquals(5, result.weightBlocks.size)
+        assertTrue(result.weightBlocks.none { it.isRemainder })
+        assertTrue(result.weightBlocks.all { it.transactionId != null })
+    }
+
+    @Test
+    fun `six expenses map top four plus remainder`() {
+        val homeState = HomeUiState(
+            loading = false,
+            accountsReady = true,
+            heldCents = 100_000L,
+            recent = listOf(
+                RecentTransaction(1L, 13_500L, TransactionType.EXPENSE, "订阅", millis(thursday), "一"),
+                RecentTransaction(2L, 8_970L, TransactionType.EXPENSE, "餐饮", millis(thursday), "二"),
+                RecentTransaction(3L, 3_000L, TransactionType.EXPENSE, "娱乐", millis(thursday), "三"),
+                RecentTransaction(4L, 1_600L, TransactionType.EXPENSE, "餐饮", millis(thursday), "四"),
+                RecentTransaction(5L, 500L, TransactionType.EXPENSE, "日用", millis(thursday), "五"),
+                RecentTransaction(6L, 200L, TransactionType.EXPENSE, "日用", millis(thursday), "六"),
+            ),
+        )
+        val budgetState = MonthlyBudgetUiState(loading = false, budgetCents = 0L, snapshot = null)
+        val result = mapToOverviewUiState(homeState, budgetState, fundsExpanded = false, today = thursday, zoneId = zone)
+
+        assertEquals(5, result.weightBlocks.size)
+        val remainder = result.weightBlocks[4]
+        assertTrue(remainder.isRemainder)
+        assertEquals(2, remainder.remainderCount)
+        assertEquals("其余 2 笔", remainder.title)
+        assertEquals("-¥7.00", remainder.amountText)
+    }
+
+    @Test
+    fun `largest remainder percentages sum to 100`() {
+        val percents = largestRemainderPercents(
+            parts = listOf(13_500L, 8_970L, 3_000L, 1_600L, 700L),
+            denom = 27_770L,
+        )
+        assertEquals(listOf(49, 32, 11, 6, 2), percents)
+        assertEquals(100, percents.sum())
+    }
+
+    @Test
+    fun `remainder block has null transactionId`() {
+        val homeState = HomeUiState(
+            loading = false,
+            accountsReady = true,
+            heldCents = 100_000L,
+            recent = (1L..6L).map { idx ->
+                RecentTransaction(idx, (7L - idx) * 1_000L, TransactionType.EXPENSE, "餐饮", millis(thursday), "消费$idx")
+            },
+        )
+        val budgetState = MonthlyBudgetUiState(loading = false, budgetCents = 0L, snapshot = null)
+        val result = mapToOverviewUiState(homeState, budgetState, fundsExpanded = false, today = thursday, zoneId = zone)
+
+        assertEquals(5, result.weightBlocks.size)
+        assertTrue(result.weightBlocks[4].isRemainder)
+        assertNull(result.weightBlocks[4].transactionId)
+    }
+
+    @Test
+    fun `displayed share fractions sum to one`() {
+        val homeState = HomeUiState(
+            loading = false,
+            accountsReady = true,
+            heldCents = 100_000L,
+            recent = listOf(
+                RecentTransaction(1L, 13_500L, TransactionType.EXPENSE, "订阅", millis(thursday), "一"),
+                RecentTransaction(2L, 8_970L, TransactionType.EXPENSE, "餐饮", millis(thursday), "二"),
+                RecentTransaction(3L, 3_000L, TransactionType.EXPENSE, "娱乐", millis(thursday), "三"),
+                RecentTransaction(4L, 1_600L, TransactionType.EXPENSE, "餐饮", millis(thursday), "四"),
+                RecentTransaction(5L, 500L, TransactionType.EXPENSE, "日用", millis(thursday), "五"),
+                RecentTransaction(6L, 200L, TransactionType.EXPENSE, "日用", millis(thursday), "六"),
+            ),
+        )
+        val budgetState = MonthlyBudgetUiState(loading = false, budgetCents = 0L, snapshot = null)
+        val result = mapToOverviewUiState(homeState, budgetState, fundsExpanded = false, today = thursday, zoneId = zone)
+
+        val shareSum = result.weightBlocks.sumOf { it.shareFraction.toDouble() }.toFloat()
+        assertEquals(1f, shareSum, 0.001f)
+    }
+
+    @Test
+    fun `five skewed uses FiveColumn`() {
+        val shares = listOf(
+            13_500f / 27_770f,
+            8_970f / 27_770f,
+            3_000f / 27_770f,
+            1_600f / 27_770f,
+            700f / 27_770f,
+        )
+        val plan = planMondrianMosaic(shares, canvasWidthDp = 284f)
+        assertEquals(MondrianMode.FiveColumn, plan.mode)
+        assertEquals(293f, plan.canvasHeightDp, 0.1f)
+    }
+
+    @Test
+    fun `five even uses FiveSplit`() {
+        val plan = planMondrianMosaic(
+            shares = listOf(0.24f, 0.22f, 0.20f, 0.18f, 0.16f),
+            canvasWidthDp = 336f,
+            availableCanvasHeightDp = 460f,
+        )
+        assertEquals(MondrianMode.FiveSplit, plan.mode)
+        assertEquals(460f, plan.canvasHeightDp, 0.1f)
+        assertEquals(2, plan.leftStackHeightsDp.size)
+        assertEquals(3, plan.rightStackHeightsDp.size)
+        assertTrue(plan.leftStackHeightsDp[0] != plan.rightStackHeightsDp[0])
+    }
+
+    @Test
+    fun `five column segments respect minimum height`() {
+        val shares = listOf(
+            13_500f / 27_770f,
+            8_970f / 27_770f,
+            3_000f / 27_770f,
+            1_600f / 27_770f,
+            700f / 27_770f,
+        )
+        val compactPlan = planMondrianMosaic(shares, canvasWidthDp = 284f, availableCanvasHeightDp = 293f)
+        assertEquals(4, compactPlan.rightStackHeightsDp.size)
+        assertTrue(compactPlan.rightStackHeightsDp.all { it + 0.01f >= 72f })
+
+        val tallPlan = planMondrianMosaic(shares, canvasWidthDp = 336f, availableCanvasHeightDp = 500f)
+        assertEquals(4, tallPlan.rightStackHeightsDp.size)
+        assertTrue(tallPlan.rightStackHeightsDp.all { it + 0.01f >= 90f })
+
+        // Boundary 360-365dp must not throw when minSeg transitions from 72 to 90
+        val boundaryPlan = planMondrianMosaic(shares, canvasWidthDp = 336f, availableCanvasHeightDp = 362f)
+        assertEquals(4, boundaryPlan.rightStackHeightsDp.size)
+        assertEquals(357f, boundaryPlan.rightStackHeightsDp.sum(), 0.1f)
+    }
+
+    @Test
+    fun `resolveOverviewBlockClick drills into weekly expenses for remainder with valid range`() {
+        val block = ExpenseWeightBlock(
+            title = "其余 2 笔",
+            percentText = "5%",
+            amountText = "-¥7.00",
+            barFraction = 0.05f,
+            transactionId = null,
+            shareFraction = 0.05f,
+            isRemainder = true,
+            remainderCount = 2,
+        )
+        val weekStartMs = 1_766_880_000_000L
+        val weekEndMs = weekStartMs + 7L * 24L * 60L * 60L * 1000L
+
+        val action = resolveOverviewBlockClick(block, weekStartMs, weekEndMs)
+
+        assertEquals(
+            OverviewBlockClickAction.DrillToStream(
+                StreamDrillRequest(
+                    startMs = weekStartMs,
+                    endMs = weekEndMs,
+                    typeFilter = TransactionType.EXPENSE,
+                ),
+            ),
+            action,
+        )
+    }
+
+    @Test
+    fun `resolveOverviewBlockClick opens stream for remainder with invalid range`() {
+        val block = ExpenseWeightBlock(
+            title = "其余 2 笔",
+            percentText = "5%",
+            amountText = "-¥7.00",
+            barFraction = 0.05f,
+            transactionId = null,
+            shareFraction = 0.05f,
+            isRemainder = true,
+            remainderCount = 2,
+        )
+        val weekStartMs = 1_766_880_000_000L
+
+        assertEquals(
+            OverviewBlockClickAction.OpenStream,
+            resolveOverviewBlockClick(block, weekStartMs, weekStartMs),
+        )
+        assertEquals(
+            OverviewBlockClickAction.OpenStream,
+            resolveOverviewBlockClick(block, weekStartMs, weekStartMs - 1L),
+        )
+    }
+
+    @Test
+    fun `resolveOverviewBlockClick opens edit for individual fifth expense`() {
+        val block = ExpenseWeightBlock(
+            title = "矿泉水",
+            percentText = "2%",
+            amountText = "-¥7.00",
+            barFraction = 0.05f,
+            transactionId = 5L,
+            shareFraction = 0.025f,
+            isRemainder = false,
+            remainderCount = 0,
+        )
+        val weekStartMs = 1_766_880_000_000L
+        val weekEndMs = weekStartMs + 7L * 24L * 60L * 60L * 1000L
+
+        val action = resolveOverviewBlockClick(block, weekStartMs, weekEndMs)
+
+        assertEquals(OverviewBlockClickAction.EditTransaction(5L), action)
     }
 }
