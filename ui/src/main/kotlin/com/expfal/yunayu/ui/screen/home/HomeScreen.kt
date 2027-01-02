@@ -15,23 +15,26 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.expfal.yunayu.ui.component.SWISS_FEEDBACK_AUTO_DISMISS_MS
+import com.expfal.yunayu.ui.component.SwissFeedbackMessage
+import com.expfal.yunayu.ui.component.SwissFeedbackStrip
 import com.expfal.yunayu.ui.component.SwissNavDestination
 import com.expfal.yunayu.ui.component.SwissSpineScaffold
 import com.expfal.yunayu.ui.screen.assets.AssetsManageScreen
@@ -49,7 +52,7 @@ import com.expfal.yunayu.ui.screen.transactionmanage.EditTransactionScreen
 import com.expfal.yunayu.ui.screen.transactionmanage.EditTransferScreen
 import com.expfal.yunayu.ui.theme.ThemeViewModel
 import com.expfal.yunayu.ui.theme.YunayuTheme
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 
 /** Intent extra：周日通知点击后打开本周统计。 */
 const val EXTRA_OPEN_WEEKLY_REPORT = "com.expfal.yunayu.OPEN_WEEKLY_REPORT"
@@ -65,6 +68,10 @@ const val ACTION_QUICK_ADD = "com.expfal.yunayu.action.QUICK_ADD"
 
 /** Intent action：系统快捷方式直达本周统计。 */
 const val ACTION_WEEKLY_REPORT = "com.expfal.yunayu.action.WEEKLY_REPORT"
+
+/** 精确判定首页全局反馈条是否为错误消息（错误常驻至手动关闭）。 */
+internal fun isHomeErrorMessage(message: String): Boolean =
+    message == "操作失败，请重试" || message == "刚才没记上，再试一次"
 
 /**
  * 脊讯（SpineMsg）7 页平级主宿主：
@@ -88,7 +95,7 @@ fun HomeScreen(
     val tokens = YunayuTheme.tokens
     var activeDestination by rememberSaveable { mutableStateOf(SwissNavDestination.OVERVIEW) }
     var assetsInitialTab by rememberSaveable { mutableStateOf(AssetsTab.ACCOUNTS) }
-    var showBudgetSetup by remember { mutableStateOf(false) }
+    var showBudgetSetup by rememberSaveable { mutableStateOf(false) }
     var editingTransactionId by remember { mutableStateOf<Long?>(null) }
     var editingTransferId by remember { mutableStateOf<Long?>(null) }
     var lastTxId by remember { mutableStateOf<Long?>(null) }
@@ -107,11 +114,19 @@ fun HomeScreen(
     val isDarkTheme = false
     val toggleTheme: () -> Unit = {}
 
-    val snackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
-    val showMessage: (String) -> Unit = { message ->
-        scope.launch { snackbarHostState.showSnackbar(message) }
+    var feedback by remember { mutableStateOf<SwissFeedbackMessage?>(null) }
+    var feedbackSeq by remember { mutableIntStateOf(0) }
+
+    fun postFeedback(message: String) {
+        feedbackSeq += 1
+        feedback = SwissFeedbackMessage(
+            text = message,
+            isError = isHomeErrorMessage(message),
+            seq = feedbackSeq,
+        )
     }
+
+    val showMessage: (String) -> Unit = { message -> postFeedback(message) }
 
     val navigateTo: (SwissNavDestination) -> Unit = { target ->
         if (target == SwissNavDestination.ASSETS) assetsInitialTab = AssetsTab.ACCOUNTS
@@ -142,8 +157,18 @@ fun HomeScreen(
         homeViewModel.events.collect { event ->
             when (event) {
                 is HomeEvent.Saved -> {
-                    event.feedbackMessage?.let { snackbarHostState.showSnackbar(it) }
+                    event.feedbackMessage?.let(::postFeedback)
                 }
+            }
+        }
+    }
+
+    LaunchedEffect(feedback?.seq) {
+        val current = feedback ?: return@LaunchedEffect
+        if (!current.isError) {
+            delay(SWISS_FEEDBACK_AUTO_DISMISS_MS)
+            if (feedback?.seq == current.seq) {
+                feedback = null
             }
         }
     }
@@ -293,13 +318,18 @@ fun HomeScreen(
             }
         }
 
-        SnackbarHost(
-            hostState = snackbarHostState,
+        Box(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(start = 56.dp, end = 12.dp, bottom = 12.dp),
-        )
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(start = tokens.dimens.spineWidth),
+        ) {
+            SwissFeedbackStrip(
+                feedback = feedback,
+                onDismiss = { feedback = null },
+            )
+        }
     }
 
     if (showBudgetSetup) {

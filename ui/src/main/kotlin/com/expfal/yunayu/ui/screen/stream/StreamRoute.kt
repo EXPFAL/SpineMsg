@@ -1,8 +1,5 @@
 package com.expfal.yunayu.ui.screen.stream
 
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -19,6 +16,7 @@ import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.ui.component.BubbleKind
 import com.expfal.yunayu.ui.component.SwissAccountPopoverMenu
 import com.expfal.yunayu.ui.component.SwissAnchoredPopoverMenu
+import com.expfal.yunayu.ui.component.SwissDangerConfirmDialog
 import com.expfal.yunayu.ui.component.SwissNavDestination
 import com.expfal.yunayu.ui.component.SwissPopoverOption
 import com.expfal.yunayu.ui.component.SwissTagPickerDialog
@@ -29,7 +27,6 @@ import com.expfal.yunayu.ui.screen.transactionmanage.TimeFilter
 import com.expfal.yunayu.ui.screen.transactionmanage.TransactionManageEvent
 import com.expfal.yunayu.ui.screen.transactionmanage.TransactionManageViewModel
 import com.expfal.yunayu.ui.screen.transactionmanage.TransferRow
-import com.expfal.yunayu.ui.theme.YunayuTheme
 import com.expfal.yunayu.ui.util.formatCents
 import com.expfal.yunayu.ui.util.formatClock
 import com.expfal.yunayu.ui.util.localDateOf
@@ -291,84 +288,34 @@ internal fun StreamRoute(
         },
     )
 
-    val tokens = YunayuTheme.tokens
-
     // 单笔删除确认
     uiState.pendingDelete?.let { tx ->
-        AlertDialog(
-            onDismissRequest = viewModel::cancelDelete,
-            containerColor = tokens.colors.paperPure,
-            shape = tokens.shapes.sharp,
-            title = { Text("确认删除这笔记录", style = tokens.typography.tileTitle, color = tokens.colors.inkPrimary) },
-            text = {
-                Text(
-                    text = "金额 ¥${formatCents(tx.amountCents)}，删除后无法恢复。",
-                    style = tokens.typography.body,
-                    color = tokens.colors.inkSecondary,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = viewModel::confirmDelete) {
-                    Text("删除", style = tokens.typography.bodyStrong, color = tokens.colors.alertInk)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = viewModel::cancelDelete) {
-                    Text("取消", style = tokens.typography.body, color = tokens.colors.inkSecondary)
-                }
-            },
+        SwissDangerConfirmDialog(
+            title = "确认删除这笔记录",
+            bodyText = "金额 ¥${formatCents(tx.amountCents)}，删除后无法恢复。",
+            busy = uiState.busy,
+            onConfirm = viewModel::confirmDelete,
+            onDismiss = viewModel::cancelDelete,
         )
     }
 
     uiState.pendingTransferDelete?.let { tf ->
-        AlertDialog(
-            onDismissRequest = viewModel::cancelDeleteTransfer,
-            containerColor = tokens.colors.paperPure,
-            shape = tokens.shapes.sharp,
-            title = { Text("确认删除这笔转账", style = tokens.typography.tileTitle, color = tokens.colors.inkPrimary) },
-            text = {
-                Text(
-                    text = "${tf.fromAccountName} → ${tf.toAccountName} ¥${formatCents(tf.amountCents)}",
-                    style = tokens.typography.body,
-                    color = tokens.colors.inkSecondary,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = viewModel::confirmDeleteTransfer) {
-                    Text("删除", style = tokens.typography.bodyStrong, color = tokens.colors.alertInk)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = viewModel::cancelDeleteTransfer) {
-                    Text("取消", style = tokens.typography.body, color = tokens.colors.inkSecondary)
-                }
-            },
+        SwissDangerConfirmDialog(
+            title = "确认删除这笔转账",
+            bodyText = "${tf.fromAccountName} → ${tf.toAccountName} ¥${formatCents(tf.amountCents)}",
+            busy = uiState.busy,
+            onConfirm = viewModel::confirmDeleteTransfer,
+            onDismiss = viewModel::cancelDeleteTransfer,
         )
     }
 
     if (uiState.pendingBatchDelete) {
-        AlertDialog(
-            onDismissRequest = viewModel::cancelBatchDelete,
-            containerColor = tokens.colors.paperPure,
-            shape = tokens.shapes.sharp,
-            title = { Text("确认批量删除", style = tokens.typography.tileTitle, color = tokens.colors.inkPrimary) },
-            text = {
-                Text(
-                    text = "将删除选中的 ${uiState.selectedTransactionIds.size} 笔记录，删除后无法恢复。",
-                    style = tokens.typography.body,
-                    color = tokens.colors.inkSecondary,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = viewModel::confirmBatchDelete) {
-                    Text("删除", style = tokens.typography.bodyStrong, color = tokens.colors.alertInk)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = viewModel::cancelBatchDelete) {
-                    Text("取消", style = tokens.typography.body, color = tokens.colors.inkSecondary)
-                }
-            },
+        SwissDangerConfirmDialog(
+            title = "确认批量删除",
+            bodyText = "将删除选中的 ${uiState.selectedTransactionIds.size} 笔记录，删除后无法恢复。",
+            busy = uiState.busy,
+            onConfirm = viewModel::confirmBatchDelete,
+            onDismiss = viewModel::cancelBatchDelete,
         )
     }
 
