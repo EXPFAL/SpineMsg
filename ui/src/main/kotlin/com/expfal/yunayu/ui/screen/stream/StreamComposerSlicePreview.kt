@@ -1,10 +1,20 @@
 package com.expfal.yunayu.ui.screen.stream
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import com.expfal.yunayu.domain.model.QuickAddTemplate
 import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.ui.component.BubbleKind
+import com.expfal.yunayu.ui.component.StreamBubbleCard
+import com.expfal.yunayu.ui.component.SwissNavDestination
+import com.expfal.yunayu.ui.component.SwissSpineScaffold
 import com.expfal.yunayu.ui.screen.quickadd.QuickComposerContent
 import com.expfal.yunayu.ui.screen.quickadd.QuickComposerFeedback
 import com.expfal.yunayu.ui.screen.quickadd.QuickComposerUiState
@@ -450,5 +460,168 @@ fun ComposerLargeFontPreview() {
             templatesVisible = true,
             canSaveTemplate = true,
         )
+    }
+}
+
+@Composable
+private fun StreamSwipePreviewFrame(
+    content: @Composable () -> Unit,
+) {
+    YunayuTheme(darkTheme = false) {
+        SwissSpineScaffold(
+            active = SwissNavDestination.STREAM,
+            weekCode = "W52",
+            onSelect = {},
+            containerColor = YunayuTheme.tokens.colors.canvasStone,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 14.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SampleSwipeBubbleCard(
+    item: StreamBubbleItem,
+    previewOffsetDp: Float,
+) {
+    val alignment = when (item.kind) {
+        BubbleKind.EXPENSE -> Alignment.CenterStart
+        BubbleKind.INCOME -> Alignment.CenterEnd
+        BubbleKind.TRANSFER -> Alignment.Center
+    }
+    StreamSwipeBubble(
+        enabled = true,
+        bubbleAlignment = alignment,
+        onRepeat = {},
+        onDelete = {},
+        previewOffsetDp = previewOffsetDp,
+    ) {
+        StreamBubbleCard(
+            kind = item.kind,
+            title = item.note,
+            amountText = item.amountText,
+            metaText = item.metaText,
+            expanded = false,
+            expandedDetail = item.expandedDetail,
+            onClick = {},
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 760, showBackground = true)
+@Composable
+fun StreamSwipeRestPreview() {
+    YunayuTheme(darkTheme = false) {
+        LedgerStreamContent(
+            state = sampleStreamState(),
+            onNavSelect = {},
+            onFilterSelect = {},
+            onBubbleClick = {},
+            onRepeatBubble = {},
+            onDeleteBubble = {},
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 240, showBackground = true)
+@Composable
+fun StreamSwipeRightPreThresholdPreview() {
+    StreamSwipePreviewFrame {
+        SampleSwipeBubbleCard(
+            item = sampleStreamState().dayGroups.last().items.first(),
+            previewOffsetDp = 48f,
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 240, showBackground = true)
+@Composable
+fun StreamSwipeRightPostThresholdPreview() {
+    StreamSwipePreviewFrame {
+        SampleSwipeBubbleCard(
+            item = sampleStreamState().dayGroups.last().items.first(),
+            previewOffsetDp = 80f,
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 240, showBackground = true)
+@Composable
+fun StreamSwipeLeftPreThresholdPreview() {
+    StreamSwipePreviewFrame {
+        SampleSwipeBubbleCard(
+            item = sampleStreamState().dayGroups.first().items.first(),
+            previewOffsetDp = -48f,
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 240, showBackground = true)
+@Composable
+fun StreamSwipeLeftPostThresholdPreview() {
+    StreamSwipePreviewFrame {
+        SampleSwipeBubbleCard(
+            item = sampleStreamState().dayGroups.first().items.first(),
+            previewOffsetDp = -80f,
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 760, showBackground = true)
+@Composable
+fun StreamSwipeSelectionDisabledPreview() {
+    YunayuTheme(darkTheme = false) {
+        LedgerStreamContent(
+            state = sampleStreamState().copy(
+                selectionMode = true,
+                selectedIds = setOf(3L, 4L),
+            ),
+            onNavSelect = {},
+            onFilterSelect = {},
+            onBubbleClick = {},
+            onRepeatBubble = {},
+            onDeleteBubble = {},
+            swipeEnabled = false,
+        )
+    }
+}
+
+@Preview(widthDp = 360, heightDp = 640, fontScale = 1.35f, showBackground = true)
+@Composable
+fun StreamSwipeCompactLargeFontPreview() {
+    StreamSwipePreviewFrame {
+        SampleSwipeBubbleCard(
+            item = sampleStreamState().dayGroups.last().items.first(),
+            previewOffsetDp = 80f,
+        )
+        SampleSwipeBubbleCard(
+            item = sampleStreamState().dayGroups.first().items.first(),
+            previewOffsetDp = -80f,
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 320, showBackground = true)
+@Composable
+fun StreamTransferSwipePreview() {
+    val transferItem = StreamBubbleItem(
+        id = 99L,
+        kind = BubbleKind.TRANSFER,
+        note = "微信零钱 → 银行卡",
+        amountText = "⇄ ¥500.00",
+        metaText = "14:30 · 不计收支",
+        expandedDetail = "微信零钱 → 银行卡 · 不影响本周预算",
+        isTransfer = true,
+    )
+    StreamSwipePreviewFrame {
+        SampleSwipeBubbleCard(item = transferItem, previewOffsetDp = 80f)
+        SampleSwipeBubbleCard(item = transferItem, previewOffsetDp = -80f)
     }
 }

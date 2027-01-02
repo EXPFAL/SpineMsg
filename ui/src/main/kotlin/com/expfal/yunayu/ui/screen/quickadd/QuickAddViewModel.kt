@@ -16,6 +16,7 @@ import com.expfal.yunayu.domain.usecase.GetRecentCategoriesUseCase
 import com.expfal.yunayu.domain.usecase.MonthlyBudgetEngine
 import com.expfal.yunayu.domain.usecase.RecordTransferUseCase
 import com.expfal.yunayu.domain.util.TagTreeLoader
+import com.expfal.yunayu.ui.screen.stream.ComposerPrefillRequest
 import com.expfal.yunayu.ui.util.appendAmountDigit
 import com.expfal.yunayu.ui.util.appendAmountOperator
 import com.expfal.yunayu.ui.util.centsToAmountText
@@ -117,6 +118,7 @@ class QuickAddViewModel @Inject constructor(
     private var suggestedTagsJob: Job? = null
     private var allTagsJob: Job? = null
     private var accountsJob: Job? = null
+    private var prefillTagJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -132,22 +134,93 @@ class QuickAddViewModel @Inject constructor(
     )
     val events: Flow<QuickAddEvent> = _events.asSharedFlow()
 
-    /** 每次打开记一笔页面时重置陈旧输入，并按当前方向刷新高频分类与账户记忆。 */
-    fun resetForOpen() {
-        tagChosenByUser = false
-        accountChosenByUser = false
+    /** 每次打开记一笔页面时重置陈旧输入，并按当前方向刷新高频分类与账户记忆；支持一次性预填。 */
+    fun resetForOpen(prefill: ComposerPrefillRequest? = null) {
         accountsJob?.cancel()
         allTagsJob?.cancel()
+        suggestedTagsJob?.cancel()
+        prefillTagJob?.cancel()
+
+        if (prefill == null) {
+            tagChosenByUser = false
+            accountChosenByUser = false
+            _uiState.update {
+                QuickAddUiState(
+                    accounts = it.accounts,
+                    selectedAccountId = it.selectedAccountId,
+                    templates = it.templates,
+                    templateBusy = it.templateBusy,
+                )
+            }
+            accountsJob = viewModelScope.launch { reloadAccounts() }
+            refreshSuggestedTags()
+            return
+        }
+
+        if (prefill.isTransfer) {
+            tagChosenByUser = false
+            accountChosenByUser = false
+            _uiState.update {
+                QuickAddUiState(
+                    accounts = it.accounts,
+                    selectedAccountId = it.selectedAccountId,
+                    templates = it.templates,
+                    templateBusy = it.templateBusy,
+                    transferMode = true,
+                    amountText = centsToAmountText(prefill.amountCents),
+                    fromAccountId = prefill.fromAccountId,
+                    toAccountId = prefill.toAccountId,
+                    transferNote = prefill.note.orEmpty(),
+                    occurredAt = null,
+                )
+            }
+            accountsJob = viewModelScope.launch { reloadAccounts() }
+            refreshSuggestedTags()
+            return
+        }
+
+        // 即使预填标签或账户为 null，也视为用户显式选定，防止异步默认值覆盖
+        tagChosenByUser = true
+        accountChosenByUser = true
         _uiState.update {
             QuickAddUiState(
                 accounts = it.accounts,
-                selectedAccountId = it.selectedAccountId,
                 templates = it.templates,
                 templateBusy = it.templateBusy,
+                transactionType = prefill.type,
+                transferMode = false,
+                amountText = centsToAmountText(prefill.amountCents),
+                selectedTagId = prefill.tagId,
+                selectedAccountId = prefill.accountId,
+                manualNote = prefill.note.orEmpty(),
+                occurredAt = null,
+                suggestedTags = emptyList(),
+                allTagsByRoot = emptyMap(),
             )
         }
         accountsJob = viewModelScope.launch { reloadAccounts() }
         refreshSuggestedTags()
+        val prefillTagId = prefill.tagId
+        if (prefillTagId != null) {
+            loadAllTags(prefill.type)
+            prefillTagJob = viewModelScope.launch {
+                val exists = runCatching { tagRepository.getAll().any { it.id == prefillTagId } }
+                    .onFailure { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                        Log.w(TAG, "Failed to verify prefilled tag id=$prefillTagId", throwable)
+                    }
+                    .getOrDefault(true)
+                if (!exists) {
+                    _uiState.update { current ->
+                        if (current.selectedTagId == prefillTagId) {
+                            current.copy(selectedTagId = null)
+                        } else {
+                            current
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private suspend fun reloadAccounts() {
@@ -414,6 +487,7 @@ class QuickAddViewModel @Inject constructor(
         if (!state.transferMode && state.transactionType == type) return
         tagChosenByUser = false
         allTagsJob?.cancel()
+        prefillTagJob?.cancel()
         _uiState.update {
             it.copy(
                 transactionType = type,
@@ -432,6 +506,7 @@ class QuickAddViewModel @Inject constructor(
         val state = _uiState.value
         if (state.saving || state.confirmRequested) return
         if (state.transferMode) return
+        prefillTagJob?.cancel()
         _uiState.update { it.copy(transferMode = true, transferError = null) }
     }
 

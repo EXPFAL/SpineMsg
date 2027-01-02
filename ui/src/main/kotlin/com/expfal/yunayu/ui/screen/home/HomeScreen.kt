@@ -46,6 +46,7 @@ import com.expfal.yunayu.ui.screen.budget.MonthlyBudgetViewModel
 import com.expfal.yunayu.ui.screen.quickadd.ComposerRoute
 import com.expfal.yunayu.ui.screen.report.ReportRoute
 import com.expfal.yunayu.ui.screen.report.ReportViewModel
+import com.expfal.yunayu.ui.screen.stream.ComposerPrefillRequest
 import com.expfal.yunayu.ui.screen.stream.StreamDrillRequest
 import com.expfal.yunayu.ui.screen.stream.StreamRoute
 import com.expfal.yunayu.ui.screen.transactionmanage.EditTransactionScreen
@@ -101,6 +102,7 @@ fun HomeScreen(
     var lastTxId by remember { mutableStateOf<Long?>(null) }
     var lastTfId by remember { mutableStateOf<Long?>(null) }
     var streamDrillRequest by remember { mutableStateOf<StreamDrillRequest?>(null) }
+    var composerPrefillRequest by remember { mutableStateOf<ComposerPrefillRequest?>(null) }
 
     LaunchedEffect(editingTransactionId) {
         if (editingTransactionId != null) lastTxId = editingTransactionId
@@ -129,6 +131,7 @@ fun HomeScreen(
     val showMessage: (String) -> Unit = { message -> postFeedback(message) }
 
     val navigateTo: (SwissNavDestination) -> Unit = { target ->
+        composerPrefillRequest = null
         if (target == SwissNavDestination.ASSETS) assetsInitialTab = AssetsTab.ACCOUNTS
         activeDestination = target
     }
@@ -149,6 +152,7 @@ fun HomeScreen(
 
     LaunchedEffect(openQuickAdd) {
         if (!openQuickAdd) return@LaunchedEffect
+        composerPrefillRequest = null
         activeDestination = SwissNavDestination.COMPOSER
         onOpenQuickAddConsumed()
     }
@@ -232,6 +236,10 @@ fun HomeScreen(
                         onEditTransaction = { id -> editingTransactionId = id },
                         onEditTransfer = { id -> editingTransferId = id },
                         onShowMessage = showMessage,
+                        onRepeatRecord = { req ->
+                            composerPrefillRequest = req
+                            activeDestination = SwissNavDestination.COMPOSER
+                        },
                         drillRequest = streamDrillRequest,
                         onDrillConsumed = { streamDrillRequest = null },
                         embeddedInSpine = true,
@@ -246,6 +254,8 @@ fun HomeScreen(
                             homeViewModel.notifySaved(feedbackMessage)
                         },
                         onShowMessage = showMessage,
+                        prefillRequest = composerPrefillRequest,
+                        onPrefillConsumed = { composerPrefillRequest = null },
                         embeddedInSpine = true,
                     )
                     SwissNavDestination.REPORT -> ReportRoute(

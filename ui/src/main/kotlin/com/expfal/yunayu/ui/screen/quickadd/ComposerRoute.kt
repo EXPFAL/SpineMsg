@@ -22,6 +22,7 @@ import com.expfal.yunayu.ui.component.SwissNavDestination
 import com.expfal.yunayu.ui.component.SwissTagPickerDialog
 import com.expfal.yunayu.ui.screen.budget.MonthlyBudgetViewModel
 import com.expfal.yunayu.ui.screen.home.currentIsoWeekCode
+import com.expfal.yunayu.ui.screen.stream.ComposerPrefillRequest
 import com.expfal.yunayu.ui.theme.YunayuTheme
 import com.expfal.yunayu.ui.util.SwissHapticTier
 import com.expfal.yunayu.ui.util.formatCents
@@ -40,6 +41,8 @@ internal fun ComposerRoute(
     onNavSelect: (SwissNavDestination) -> Unit,
     onSaved: (feedbackMessage: String?) -> Unit,
     onShowMessage: (String) -> Unit,
+    prefillRequest: ComposerPrefillRequest? = null,
+    onPrefillConsumed: () -> Unit = {},
     viewModel: QuickAddViewModel = viewModel(),
     embeddedInSpine: Boolean = false,
 ) {
@@ -64,7 +67,9 @@ internal fun ComposerRoute(
 
     LaunchedEffect(Unit) {
         appliedTemplateId = null
-        viewModel.resetForOpen()
+        val req = prefillRequest
+        viewModel.resetForOpen(req)
+        if (req != null) onPrefillConsumed()
     }
 
     LaunchedEffect(viewModel, context) {
@@ -188,10 +193,12 @@ internal fun ComposerRoute(
     }
     val topTags = uiState.suggestedTags.take(4)
     val categories = topTags.map { tagDisplayName(it, uiState.rootNameById) } + "更多 ›"
-    val selectedTag = uiState.suggestedTags.firstOrNull { it.id == uiState.selectedTagId }
-        ?: uiState.allTagsByRoot.values.flatten().firstOrNull { it.id == uiState.selectedTagId }
+    val selectedTag = uiState.selectedTagId?.let { id ->
+        uiState.suggestedTags.firstOrNull { it.id == id }
+            ?: uiState.allTagsByRoot.keys.firstOrNull { it.id == id }
+            ?: uiState.allTagsByRoot.values.flatten().firstOrNull { it.id == id }
+    }
     val selectedCategoryLabel = selectedTag?.let { tagDisplayName(it, uiState.rootNameById) }
-        ?: categories.firstOrNull()
         ?: "未分类"
 
     val selectedAccount = uiState.accounts.firstOrNull { it.id == uiState.selectedAccountId }
