@@ -34,6 +34,7 @@ import com.expfal.yunayu.ui.theme.YunayuTheme
 import com.expfal.yunayu.ui.util.formatCents
 import com.expfal.yunayu.ui.util.formatDate
 import java.math.BigInteger
+import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -96,8 +97,9 @@ internal fun ReportRoute(
     var restExpanded by rememberSaveable(stats.periodType, stats.windowStartMs) {
         mutableStateOf(false)
     }
-    val swissState = remember(stats, restExpanded) {
-        mapStatsToSwissUiState(stats, restExpanded)
+    val today = LocalDate.now()
+    val swissState = remember(stats, restExpanded, today) {
+        mapStatsToSwissUiState(stats, restExpanded, today)
     }
 
     ReportSwissContent(
@@ -132,6 +134,16 @@ internal fun ReportRoute(
                     tagIds = drill.tagIds,
                     typeFilter = TransactionType.EXPENSE,
                     uncategorizedOnly = drill.uncategorizedOnly,
+                ),
+            )
+        },
+        onHeatmapDayClick = { day ->
+            val (startMs, endMs) = heatmapDayWindow(day)
+            onDrillToStream(
+                StreamDrillRequest(
+                    startMs = startMs,
+                    endMs = endMs,
+                    typeFilter = TransactionType.EXPENSE,
                 ),
             )
         },
@@ -224,6 +236,7 @@ private fun ReportPeriodBar(
 internal fun mapStatsToSwissUiState(
     stats: PeriodStats,
     restExpanded: Boolean = false,
+    today: LocalDate = LocalDate.now(),
 ): ReportSwissUiState {
     val netSign = if (stats.netCents >= 0L) "+¥" else "-¥"
     val titlePrefix = when (stats.periodType) {
@@ -274,6 +287,22 @@ internal fun mapStatsToSwissUiState(
         )
     }
 
+    val heatmap = if (stats.periodType == ReportPeriodType.MONTHLY) {
+        val monthStart = stats.anchorDate.withDayOfMonth(1)
+        SwissMonthHeatmap(
+            monthStart = monthStart,
+            cells = buildMonthHeatmapCells(
+                monthStart = monthStart,
+                dailyExpenseCents = stats.dailyExpenseCents,
+                today = today,
+            ),
+            activeDays = stats.dailyExpenseCents.count { it.value > 0L },
+            incomeOnly = isIncomeOnlyPeriod(stats),
+        )
+    } else {
+        null
+    }
+
     return ReportSwissUiState(
         weekCode = currentIsoWeekCode(),
         title = titlePrefix,
@@ -291,6 +320,7 @@ internal fun mapStatsToSwissUiState(
         footerSummaryText = "日均 ¥${formatCents(stats.dailyAvgExpenseCents)} · ${categorySection.countText}",
         topSectionTitle = "本期大额 Top ${topRows.size}",
         topEmptyText = if (topRows.isEmpty()) "本期没有支出记录" else "",
+        heatmap = heatmap,
     )
 }
 

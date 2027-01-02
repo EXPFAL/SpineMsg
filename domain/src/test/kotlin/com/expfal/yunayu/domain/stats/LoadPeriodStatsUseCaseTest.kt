@@ -20,6 +20,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
 
 class LoadPeriodStatsUseCaseTest {
 
@@ -121,6 +123,88 @@ class LoadPeriodStatsUseCaseTest {
         assertEquals(listOf(80, 20), stats.expenseRootCategories.map { it.percent })
         assertEquals(setOf(11L, 12L), stats.expenseRootCategories.first().leafTagIds)
         assertEquals(listOf(75, 25), stats.incomeCategories.map { it.percent })
+    }
+
+    @Test
+    fun `monthly stats aggregates daily expenses in cents excluding income and zero days`() = runTest {
+        val zone = ZoneId.systemDefault()
+        val jan = LocalDate.of(2027, 1, 15)
+        val janWindow = TimeWindows.monthWindow(jan)
+        val day3Morning = LocalDateTime.of(2027, 1, 3, 9, 30).atZone(zone).toInstant().toEpochMilli()
+        val day3Evening = LocalDateTime.of(2027, 1, 3, 21, 15).atZone(zone).toInstant().toEpochMilli()
+        val day15Expense = LocalDateTime.of(2027, 1, 15, 12, 0).atZone(zone).toInstant().toEpochMilli()
+        val day15Income = LocalDateTime.of(2027, 1, 15, 18, 0).atZone(zone).toInstant().toEpochMilli()
+        val day20IncomeOnly = LocalDateTime.of(2027, 1, 20, 10, 0).atZone(zone).toInstant().toEpochMilli()
+
+        val repo = FakeTxRepo(
+            totalsByWindow = mapOf(
+                (janWindow.startInclusiveMs to janWindow.endExclusiveMs) to WindowTotals(100_000L, 12_345L),
+            ),
+            transactions = listOf(
+                tx(1L, 2_000L, TransactionType.EXPENSE, day3Morning),
+                tx(2L, 3_550L, TransactionType.EXPENSE, day3Evening),
+                tx(3L, 6_795L, TransactionType.EXPENSE, day15Expense),
+                tx(4L, 50_000L, TransactionType.INCOME, day15Income),
+                tx(5L, 50_000L, TransactionType.INCOME, day20IncomeOnly),
+            ),
+        )
+
+        val stats = LoadPeriodStatsUseCase(repo)(ReportPeriodType.MONTHLY, jan, LocalDate.of(2027, 1, 25))
+
+        assertEquals(
+            mapOf(
+                3 to 5_550L,
+                15 to 6_795L,
+            ),
+            stats.dailyExpenseCents,
+        )
+        assertFalse(stats.dailyExpenseCents.containsKey(1))
+        assertFalse(stats.dailyExpenseCents.containsKey(20))
+    }
+
+    @Test
+    fun `monthly daily expense aggregation splits 23_59 and next day 00_00 in system zone`() = runTest {
+        val zone = ZoneId.systemDefault()
+        val jan = LocalDate.of(2027, 1, 1)
+        val janWindow = TimeWindows.monthWindow(jan)
+        val beforeMidnight = LocalDateTime.of(2027, 1, 10, 23, 59, 59).atZone(zone).toInstant().toEpochMilli()
+        val atMidnight = LocalDateTime.of(2027, 1, 11, 0, 0, 0).atZone(zone).toInstant().toEpochMilli()
+
+        val repo = FakeTxRepo(
+            totalsByWindow = mapOf(
+                (janWindow.startInclusiveMs to janWindow.endExclusiveMs) to WindowTotals(0L, 3_000L),
+            ),
+            transactions = listOf(
+                tx(1L, 1_200L, TransactionType.EXPENSE, beforeMidnight),
+                tx(2L, 1_800L, TransactionType.EXPENSE, atMidnight),
+            ),
+        )
+
+        val stats = LoadPeriodStatsUseCase(repo)(ReportPeriodType.MONTHLY, jan, LocalDate.of(2027, 1, 20))
+
+        assertEquals(
+            mapOf(
+                10 to 1_200L,
+                11 to 1_800L,
+            ),
+            stats.dailyExpenseCents,
+        )
+    }
+
+    @Test
+    fun `weekly and annual stats leave dailyExpenseCents empty`() = runTest {
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.of(2027, 1, 15)
+        val txAt = LocalDateTime.of(2027, 1, 15, 14, 0).atZone(zone).toInstant().toEpochMilli()
+        val repo = FakeTxRepo(
+            transactions = listOf(tx(1L, 4_500L, TransactionType.EXPENSE, txAt)),
+        )
+
+        val weeklyStats = LoadPeriodStatsUseCase(repo)(ReportPeriodType.WEEKLY, today, today)
+        val annualStats = LoadPeriodStatsUseCase(repo)(ReportPeriodType.ANNUAL, today, today)
+
+        assertTrue(weeklyStats.dailyExpenseCents.isEmpty())
+        assertTrue(annualStats.dailyExpenseCents.isEmpty())
     }
 
     private fun tx(id: Long, cents: Long, type: TransactionType, at: Long) = RecentTransaction(

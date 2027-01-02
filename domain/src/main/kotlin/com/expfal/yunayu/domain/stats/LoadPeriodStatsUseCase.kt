@@ -12,7 +12,9 @@ import com.expfal.yunayu.domain.util.TimeWindow
 import com.expfal.yunayu.domain.util.TimeWindows
 import kotlinx.coroutines.CancellationException
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import kotlin.math.roundToInt
 
@@ -54,6 +56,7 @@ data class PeriodStats(
     val expenseRootCategories: List<RootCategoryShare> = emptyList(),
     val incomeCategories: List<CategoryShare> = emptyList(),
     val topExpenses: List<RecentTransaction>,
+    val dailyExpenseCents: Map<Int, Long> = emptyMap(),
 )
 
 /**
@@ -93,6 +96,16 @@ class LoadPeriodStatsUseCase(
             .filter { it.type == TransactionType.EXPENSE }
             .sortedWith(compareByDescending<RecentTransaction> { it.amountCents }.thenByDescending { it.occurredAt })
             .take(topLimit)
+        val dailyExpenseCents: Map<Int, Long> = if (periodType == ReportPeriodType.MONTHLY) {
+            val zone = ZoneId.systemDefault()
+            periodTransactions
+                .filter { it.type == TransactionType.EXPENSE }
+                .groupBy { Instant.ofEpochMilli(it.occurredAt).atZone(zone).toLocalDate().dayOfMonth }
+                .mapValues { (_, list) -> list.sumOf { it.amountCents } }
+                .filterValues { it > 0L }
+        } else {
+            emptyMap()
+        }
 
         val elapsedDays = elapsedDays(periodType, normalizedAnchor, today)
         val dailyAvg = if (totals.expenseCents > 0L) totals.expenseCents / elapsedDays else 0L
@@ -117,6 +130,7 @@ class LoadPeriodStatsUseCase(
             expenseRootCategories = expenseRootCategories,
             incomeCategories = incomeCategories,
             topExpenses = topExpenses,
+            dailyExpenseCents = dailyExpenseCents,
         )
     }
 

@@ -3,6 +3,7 @@ package com.expfal.yunayu.ui.screen.report
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import com.expfal.yunayu.ui.theme.YunayuTheme
+import java.time.LocalDate
 
 private fun sampleMonthTrendPoints(): List<SwissTrendPoint> = listOf(
     SwissTrendPoint("7月", 0.52f),
@@ -406,6 +407,241 @@ fun ReportDarkPreview() {
                 title = "2026 年度支出统计",
                 trendTitle = "全年各月支出趋势",
                 trendPoints = sampleYearTrendPoints(selectedMonth = 10),
+            ),
+            onNavSelect = {},
+            onViewDetailsClick = {},
+            isDarkTheme = true,
+        )
+    }
+}
+
+private fun sampleOutlierDailyExpenses(): Map<Int, Long> = mapOf(
+    1 to 2_200L,
+    2 to 3_600L,
+    3 to 1_900L,
+    5 to 4_800L,
+    6 to 3_100L,
+    8 to 2_700L,
+    9 to 4_200L,
+    10 to 300_000L,
+    12 to 3_900L,
+    13 to 2_400L,
+    15 to 5_000L,
+    16 to 2_800L,
+    18 to 4_100L,
+    19 to 3_300L,
+    21 to 2_600L,
+    22 to 4_500L,
+    24 to 2_100L,
+    25 to 3_700L,
+    27 to 4_900L,
+    28 to 3_200L,
+    30 to 2_900L,
+)
+
+private fun sampleMonthHeatmap(
+    monthStart: LocalDate,
+    dailyExpenseCents: Map<Int, Long>,
+    today: LocalDate,
+    incomeOnly: Boolean = false,
+): SwissMonthHeatmap = SwissMonthHeatmap(
+    monthStart = monthStart,
+    cells = buildMonthHeatmapCells(
+        monthStart = monthStart,
+        dailyExpenseCents = dailyExpenseCents,
+        today = today,
+    ),
+    activeDays = dailyExpenseCents.count { it.value > 0L },
+    incomeOnly = incomeOnly,
+)
+
+@Preview(widthDp = 360, heightDp = 960, showBackground = true)
+@Composable
+fun ReportHeatmapMonthOutlierPreview() {
+    val heatmap = sampleMonthHeatmap(
+        monthStart = LocalDate.of(2026, 12, 1),
+        dailyExpenseCents = sampleOutlierDailyExpenses(),
+        today = LocalDate.of(2027, 1, 5),
+    )
+    YunayuTheme(darkTheme = false) {
+        ReportSwissContent(
+            state = sampleDenseReportState().copy(heatmap = heatmap),
+            onNavSelect = {},
+            onViewDetailsClick = {},
+        )
+    }
+}
+
+@Preview(widthDp = 360, heightDp = 960, showBackground = true)
+@Composable
+fun ReportHeatmapFebruaryPreview() {
+    val heatmap = sampleMonthHeatmap(
+        monthStart = LocalDate.of(2027, 2, 1),
+        dailyExpenseCents = mapOf(
+            1 to 2_400L,
+            4 to 6_800L,
+            9 to 3_200L,
+            14 to 18_500L,
+            21 to 4_100L,
+            27 to 9_200L,
+        ),
+        today = LocalDate.of(2027, 3, 2),
+    )
+    YunayuTheme(darkTheme = false) {
+        ReportSwissContent(
+            state = sampleDenseReportState().copy(
+                title = "2 月支出统计",
+                heatmap = heatmap,
+            ),
+            onNavSelect = {},
+            onViewDetailsClick = {},
+        )
+    }
+}
+
+@Preview(widthDp = 360, heightDp = 960, showBackground = true)
+@Composable
+fun ReportHeatmapLeapFebruaryPreview() {
+    val heatmap = sampleMonthHeatmap(
+        monthStart = LocalDate.of(2024, 2, 1),
+        dailyExpenseCents = mapOf(
+            2 to 3_000L,
+            8 to 7_500L,
+            15 to 12_000L,
+            23 to 4_500L,
+            29 to 22_000L,
+        ),
+        today = LocalDate.of(2027, 1, 5),
+    )
+    YunayuTheme(darkTheme = false) {
+        ReportSwissContent(
+            state = sampleDenseReportState().copy(
+                title = "2024 年 2 月支出统计",
+                heatmap = heatmap,
+            ),
+            onNavSelect = {},
+            onViewDetailsClick = {},
+        )
+    }
+}
+
+@Preview(widthDp = 360, heightDp = 960, showBackground = true)
+@Composable
+fun ReportHeatmapSixRowsPreview() {
+    val heatmap = sampleMonthHeatmap(
+        monthStart = LocalDate.of(2026, 8, 1),
+        dailyExpenseCents = sampleOutlierDailyExpenses(),
+        today = LocalDate.of(2027, 1, 5),
+    )
+    YunayuTheme(darkTheme = false) {
+        ReportSwissContent(
+            state = sampleDenseReportState().copy(
+                title = "8 月支出统计",
+                heatmap = heatmap,
+            ),
+            onNavSelect = {},
+            onViewDetailsClick = {},
+        )
+    }
+}
+
+@Preview(widthDp = 360, heightDp = 960, showBackground = true)
+@Composable
+fun ReportHeatmapCurrentMonthPreview() {
+    val heatmap = sampleMonthHeatmap(
+        monthStart = LocalDate.of(2027, 1, 1),
+        dailyExpenseCents = mapOf(
+            1 to 2_500L,
+            3 to 6_200L,
+            5 to 4_000L,
+            8 to 9_800L,
+            11 to 3_100L,
+            15 to 25_000L,
+        ),
+        today = LocalDate.of(2027, 1, 15),
+    )
+    YunayuTheme(darkTheme = false) {
+        ReportSwissContent(
+            state = sampleDenseReportState().copy(
+                title = "1 月支出统计",
+                heatmap = heatmap,
+            ),
+            onNavSelect = {},
+            onViewDetailsClick = {},
+        )
+    }
+}
+
+@Preview(widthDp = 360, heightDp = 960, showBackground = true)
+@Composable
+fun ReportHeatmapIncomeOnlyPreview() {
+    val heatmap = sampleMonthHeatmap(
+        monthStart = LocalDate.of(2026, 12, 1),
+        dailyExpenseCents = emptyMap(),
+        today = LocalDate.of(2027, 1, 5),
+        incomeOnly = true,
+    )
+    YunayuTheme(darkTheme = false) {
+        ReportSwissContent(
+            state = sampleDenseReportState().copy(
+                totalExpenseText = "¥0.00",
+                deltaText = "较上月 —",
+                balanceBadgeText = "结余 +¥8,500.00",
+                trendPoints = sampleMonthTrendPoints().map { it.copy(heightFraction = 0.05f) },
+                categorySection = SwissCategorySection(
+                    state = SwissCategorySectionState.NO_EXPENSE,
+                    countText = "共 0 类",
+                    rows = emptyList(),
+                    emptyText = "本期只有收入，没有支出",
+                ),
+                topSectionTitle = "本期大额 Top 0",
+                topShareText = "占 0%",
+                topExpenses = emptyList(),
+                topEmptyText = "本期没有支出记录",
+                footerSummaryText = "日均 ¥0.00 · 共 0 类",
+                heatmap = heatmap,
+            ),
+            onNavSelect = {},
+            onViewDetailsClick = {},
+        )
+    }
+}
+
+@Preview(widthDp = 360, heightDp = 960, fontScale = 1.35f, showBackground = true)
+@Composable
+fun ReportHeatmapFontScalePreview() {
+    val heatmap = sampleMonthHeatmap(
+        monthStart = LocalDate.of(2026, 12, 1),
+        dailyExpenseCents = sampleOutlierDailyExpenses(),
+        today = LocalDate.of(2027, 1, 5),
+    )
+    YunayuTheme(darkTheme = false) {
+        ReportSwissContent(
+            state = sampleDenseReportState().copy(heatmap = heatmap),
+            onNavSelect = {},
+            onViewDetailsClick = {},
+        )
+    }
+}
+
+@Preview(widthDp = 360, heightDp = 960, showBackground = true)
+@Composable
+fun ReportHeatmapDarkPreview() {
+    val heatmap = sampleMonthHeatmap(
+        monthStart = LocalDate.of(2027, 1, 1),
+        dailyExpenseCents = mapOf(
+            2 to 2_800L,
+            6 to 5_400L,
+            10 to 9_200L,
+            15 to 26_000L,
+        ),
+        today = LocalDate.of(2027, 1, 15),
+    )
+    YunayuTheme(darkTheme = true) {
+        ReportSwissContent(
+            state = sampleDenseReportState().copy(
+                title = "1 月支出统计",
+                heatmap = heatmap,
             ),
             onNavSelect = {},
             onViewDetailsClick = {},
