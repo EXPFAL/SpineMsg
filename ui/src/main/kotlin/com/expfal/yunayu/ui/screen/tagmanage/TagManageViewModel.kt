@@ -9,6 +9,7 @@ import com.expfal.yunayu.domain.model.TagDeleteImpact
 import com.expfal.yunayu.domain.repository.TagRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -16,7 +17,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -25,6 +25,7 @@ import javax.inject.Inject
 /** 标签管理屏 UI 状态快照。 */
 data class TagManageUiState(
     val loading: Boolean = true,
+    val loadFailed: Boolean = false,
     val roots: List<Tag> = emptyList(),
     val childrenByRoot: Map<Long, List<Tag>> = emptyMap(),
     val busy: Boolean = false,
@@ -35,6 +36,9 @@ data class TagManageUiState(
 
 /** 标签管理屏对外暴露的一次性事件。 */
 sealed interface TagManageEvent {
+
+    /** 标签改名成功，列表由观察链自动刷新。 */
+    data object Renamed : TagManageEvent
 
     /** 标签删除成功，列表由观察链自动刷新。 */
     data object Deleted : TagManageEvent
@@ -73,25 +77,49 @@ class TagManageViewModel @Inject constructor(
     /** 只由观察链写入；排序挂起期间收到的增删改也应成为失败回滚的基准。 */
     private var observedChildren: Map<Long, List<Tag>> = emptyMap()
 
+    private val observeLock = Any()
+    private var observeJob: Job? = null
+
     init {
-        viewModelScope.launch {
-            observeTagTree()
-                .catch { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    Log.e(TAG, "Failed to observe tag tree", throwable)
-                    _uiState.update { it.copy(loading = false) }
-                }
-                .collect { tree ->
+        startObserving()
+    }
+
+    /** 加载失败终止观察链后重新订阅；观察协程仍活跃时忽略重入。 */
+    fun retryLoad() {
+        synchronized(observeLock) {
+            if (observeJob?.isActive == true) return
+            _uiState.update { it.copy(loading = true, loadFailed = false) }
+            startObservingLocked()
+        }
+    }
+
+    private fun startObserving() {
+        synchronized(observeLock) {
+            startObservingLocked()
+        }
+    }
+
+    private fun startObservingLocked() {
+        if (observeJob?.isActive == true) return
+        observeJob = viewModelScope.launch {
+            try {
+                observeTagTree().collect { tree ->
                     // 始终刷新回滚基准；排序挂起期间的增删改也要进 UI，失败时按最新观察回滚
                     observedChildren = tree.childrenByRoot
                     _uiState.update { prev ->
                         prev.copy(
                             loading = false,
+                            loadFailed = false,
                             roots = tree.roots,
                             childrenByRoot = tree.childrenByRoot,
                         )
                     }
                 }
+            } catch (throwable: Throwable) {
+                if (throwable is CancellationException) throw throwable
+                Log.e(TAG, "Failed to observe tag tree", throwable)
+                _uiState.update { it.copy(loading = false, loadFailed = true) }
+            }
         }
     }
 
@@ -120,13 +148,16 @@ class TagManageViewModel @Inject constructor(
         _uiState.update { it.copy(renamingTag = null, errorMessage = null) }
     }
 
-    /** 提交改名：成功后关闭改名态；失败保留改名态并透出错误文案。 */
+    /** 提交改名：成功后关闭改名态并发出 [TagManageEvent.Renamed]；失败保留改名态并透出错误文案。 */
     fun rename(tagId: Long, newName: String) {
         if (_uiState.value.busy) return
         _uiState.update { it.copy(busy = true, errorMessage = null) }
         viewModelScope.launch {
             runCatching { tagRepository.renameTag(tagId, newName) }
-                .onSuccess { _uiState.update { it.copy(busy = false, renamingTag = null) } }
+                .onSuccess {
+                    _events.tryEmit(TagManageEvent.Renamed)
+                    _uiState.update { it.copy(busy = false, renamingTag = null) }
+                }
                 .onFailure { throwable -> handleActionFailure(throwable, "Failed to rename tag") }
         }
     }
@@ -138,7 +169,10 @@ class TagManageViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching { tagRepository.getDeleteImpact(tag.id) }
                 .onSuccess { impact -> _uiState.update { it.copy(busy = false, pendingDelete = tag to impact) } }
-                .onFailure { throwable -> handleActionFailure(throwable, "Failed to compute delete impact") }
+                .onFailure { throwable ->
+                    handleActionFailure(throwable, "Failed to compute delete impact")
+                    _events.tryEmit(TagManageEvent.Failed)
+                }
         }
     }
 
@@ -156,8 +190,8 @@ class TagManageViewModel @Inject constructor(
                 .onFailure { throwable ->
                     if (throwable is CancellationException) throw throwable
                     Log.e(TAG, "Failed to delete tag", throwable)
-                    _events.tryEmit(TagManageEvent.Failed)
                     _uiState.update { it.copy(busy = false, pendingDelete = null, errorMessage = "删除失败，请重试") }
+                    _events.tryEmit(TagManageEvent.Failed)
                 }
         }
     }

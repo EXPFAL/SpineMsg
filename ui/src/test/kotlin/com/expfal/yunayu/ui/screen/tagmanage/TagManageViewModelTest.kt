@@ -10,6 +10,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -91,6 +92,11 @@ class TagManageViewModelTest {
         val viewModel = viewModel(repo)
         runCurrent()
 
+        val events = mutableListOf<TagManageEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.events.collect { events.add(it) }
+        }
+
         viewModel.requestRename(tag(5, "旧名", parentId = 1L))
         viewModel.rename(5, "新名")
         runCurrent()
@@ -98,6 +104,7 @@ class TagManageViewModelTest {
         assertEquals(listOf(5L to "新名"), repo.renamed)
         assertEquals("新名", viewModel.uiState.value.childrenByRoot.getValue(1L).single().name)
         assertNull(viewModel.uiState.value.renamingTag)
+        assertEquals(listOf(TagManageEvent.Renamed), events)
     }
 
     @Test
@@ -150,6 +157,62 @@ class TagManageViewModelTest {
         assertTrue(viewModel.uiState.value.childrenByRoot.getValue(1L).isEmpty())
         assertNull(viewModel.uiState.value.pendingDelete)
         assertEquals(listOf(TagManageEvent.Deleted), events)
+    }
+
+    @Test
+    fun `requestDelete failure sets errorMessage before emitting Failed`() = runTest {
+        val repo = fourRootRepo(tag(5, "教材", 1L)).apply {
+            deleteImpactError = RuntimeException("impact failed")
+        }
+        val viewModel = viewModel(repo)
+        runCurrent()
+
+        var errorAtEvent: String? = null
+        val events = mutableListOf<TagManageEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.events.collect {
+                events.add(it)
+                errorAtEvent = viewModel.uiState.value.errorMessage
+            }
+        }
+
+        viewModel.requestDelete(tag(5, "教材", parentId = 1L))
+        runCurrent()
+
+        assertFalse(viewModel.uiState.value.busy)
+        assertNull(viewModel.uiState.value.pendingDelete)
+        assertEquals("操作失败，请重试", viewModel.uiState.value.errorMessage)
+        assertEquals(listOf(TagManageEvent.Failed), events)
+        assertEquals("操作失败，请重试", errorAtEvent)
+    }
+
+    @Test
+    fun `confirmDelete failure sets errorMessage before emitting Failed`() = runTest {
+        val repo = fourRootRepo(tag(5, "教材", 1L)).apply {
+            deleteError = RuntimeException("delete failed")
+        }
+        val viewModel = viewModel(repo)
+        runCurrent()
+
+        var errorAtEvent: String? = null
+        val events = mutableListOf<TagManageEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            viewModel.events.collect {
+                events.add(it)
+                errorAtEvent = viewModel.uiState.value.errorMessage
+            }
+        }
+
+        viewModel.requestDelete(tag(5, "教材", parentId = 1L))
+        runCurrent()
+        viewModel.confirmDelete()
+        runCurrent()
+
+        assertFalse(viewModel.uiState.value.busy)
+        assertNull(viewModel.uiState.value.pendingDelete)
+        assertEquals("删除失败，请重试", viewModel.uiState.value.errorMessage)
+        assertEquals(listOf(TagManageEvent.Failed), events)
+        assertEquals("删除失败，请重试", errorAtEvent)
     }
 
     @Test
@@ -235,6 +298,57 @@ class TagManageViewModelTest {
         assertFalse(viewModel.uiState.value.busy)
     }
 
+    @Test
+    fun `observe failure sets loadFailed and stops loading`() = runTest {
+        val repo = fourRootRepo().apply { observeError = IllegalStateException("db read error") }
+        val viewModel = viewModel(repo)
+        runCurrent()
+
+        val state = viewModel.uiState.value
+        assertFalse(state.loading)
+        assertTrue(state.loadFailed)
+        assertEquals(0, repo.observeAllCalls)
+    }
+
+    @Test
+    fun `retryLoad resubscribes after failure and restores tag tree`() = runTest {
+        val repo = fourRootRepo(tag(11, "教材", 1L)).apply {
+            observeError = IllegalStateException("db read error")
+        }
+        val viewModel = viewModel(repo)
+        runCurrent()
+        assertTrue(viewModel.uiState.value.loadFailed)
+
+        repo.observeError = null
+        viewModel.retryLoad()
+        runCurrent()
+
+        val state = viewModel.uiState.value
+        assertFalse(state.loading)
+        assertFalse(state.loadFailed)
+        assertEquals(listOf(1L, 2L, 3L, 4L), state.roots.map { it.id })
+        assertEquals("教材", state.childrenByRoot.getValue(1L).single().name)
+        assertEquals(1, repo.allTags.subscriptionCount.value)
+    }
+
+    @Test
+    fun `retryLoad ignores duplicate calls while observation is active`() = runTest {
+        val repo = fourRootRepo()
+        val viewModel = viewModel(repo)
+        runCurrent()
+
+        assertEquals(1, repo.observeFlowCreations)
+        assertEquals(1, repo.allTags.subscriptionCount.value)
+
+        viewModel.retryLoad()
+        runCurrent()
+
+        assertEquals(1, repo.observeFlowCreations)
+        assertEquals(1, repo.allTags.subscriptionCount.value)
+        assertFalse(viewModel.uiState.value.loading)
+        assertFalse(viewModel.uiState.value.loadFailed)
+    }
+
     private fun fourRootRepo(vararg children: Tag): FakeTagRepository {
         val roots = listOf(tag(1, "学习"), tag(2, "社交"), tag(3, "生活"), tag(4, "娱乐"))
         return FakeTagRepository(roots + children)
@@ -246,6 +360,9 @@ class TagManageViewModelTest {
     private class FakeTagRepository(initial: List<Tag>) : TagRepository {
         val allTags = MutableStateFlow(initial)
 
+        var observeError: Throwable? = null
+        var observeFlowCreations = 0
+        var observeAllCalls = 0
         var addError: Throwable? = null
         var renameError: Throwable? = null
         var deleteImpactError: Throwable? = null
@@ -261,7 +378,12 @@ class TagManageViewModelTest {
         var impactResult = TagDeleteImpact(1, 0, emptyList())
         var impactByTagId: Map<Long, TagDeleteImpact> = emptyMap()
 
-        override fun observeAll(): Flow<List<Tag>> = allTags
+        override fun observeAll(): Flow<List<Tag>> = flow {
+            observeFlowCreations += 1
+            observeError?.let { throw it }
+            observeAllCalls += 1
+            allTags.collect { emit(it) }
+        }
 
         override fun observeChildren(parentId: Long?): Flow<List<Tag>> =
             allTags.map { tags -> tags.filter { it.parentId == parentId } }

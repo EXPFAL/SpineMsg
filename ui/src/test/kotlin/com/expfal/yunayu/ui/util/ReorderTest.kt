@@ -4,7 +4,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
 
-/** [moveItem] 与 [reorderTargetIndex] 纯函数的 JVM 单元测试。 */
+/** [moveItem]、[reorderTargetIndex] 与 [reorderTargetBySlots] 纯函数的 JVM 单元测试。 */
 class ReorderTest {
 
     @Test
@@ -50,5 +50,58 @@ class ReorderTest {
         val list = listOf(1, 2, 3)
         assertEquals(0, reorderTargetIndex(itemCount = 3, itemHeight = 100, dragOffsetY = 0f))
         assertSame(list, moveItem(list, 0, 0))
+    }
+
+    @Test
+    fun `reorderTargetBySlots matches equal height slot centers`() {
+        val equalSlots = List(5) { index ->
+            ReorderSlot(key = index, top = index * 100f, height = 100f)
+        }
+        val startIndex = 1
+        val startCenter = equalSlots[startIndex].center // 150f
+
+        listOf(0f, 40f, 100f, 200f, -100f, 9999f, -9999f).forEach { offset ->
+            val expected = (startIndex + reorderTargetIndex(5, 100, offset)).coerceIn(0, 4)
+            assertEquals(expected, reorderTargetBySlots(equalSlots, startIndex, startCenter + offset))
+        }
+    }
+
+    @Test
+    fun `reorderTargetBySlots crosses midlines on unequal height slots downward and upward`() {
+        // 槽位高度：48 / 72 / 96 px → 中线分别为 24 / 84 / 168
+        val slots = listOf(
+            ReorderSlot(key = 1L, top = 0f, height = 48f),
+            ReorderSlot(key = 2L, top = 48f, height = 72f),
+            ReorderSlot(key = 3L, top = 120f, height = 96f),
+        )
+
+        // 从 0 向下拖
+        assertEquals(0, reorderTargetBySlots(slots, startIndex = 0, draggedCenterY = 24f))
+        assertEquals(0, reorderTargetBySlots(slots, startIndex = 0, draggedCenterY = 83.9f))
+        assertEquals(1, reorderTargetBySlots(slots, startIndex = 0, draggedCenterY = 84f))
+        assertEquals(1, reorderTargetBySlots(slots, startIndex = 0, draggedCenterY = 167.9f))
+        assertEquals(2, reorderTargetBySlots(slots, startIndex = 0, draggedCenterY = 168f))
+
+        // 从 2 向上拖
+        assertEquals(2, reorderTargetBySlots(slots, startIndex = 2, draggedCenterY = 168f))
+        assertEquals(2, reorderTargetBySlots(slots, startIndex = 2, draggedCenterY = 84.1f))
+        assertEquals(1, reorderTargetBySlots(slots, startIndex = 2, draggedCenterY = 84f))
+        assertEquals(1, reorderTargetBySlots(slots, startIndex = 2, draggedCenterY = 24.1f))
+        assertEquals(0, reorderTargetBySlots(slots, startIndex = 2, draggedCenterY = 24f))
+    }
+
+    @Test
+    fun `reorderTargetBySlots clamps bounds and guards single or empty snapshots`() {
+        val slots = listOf(
+            ReorderSlot(key = 1L, top = 0f, height = 48f),
+            ReorderSlot(key = 2L, top = 48f, height = 72f),
+            ReorderSlot(key = 3L, top = 120f, height = 96f),
+        )
+        assertEquals(2, reorderTargetBySlots(slots, startIndex = 0, draggedCenterY = 9999f))
+        assertEquals(0, reorderTargetBySlots(slots, startIndex = 2, draggedCenterY = -9999f))
+
+        val single = listOf(ReorderSlot(key = 1L, top = 0f, height = 48f))
+        assertEquals(0, reorderTargetBySlots(single, startIndex = 0, draggedCenterY = 500f))
+        assertEquals(2, reorderTargetBySlots(emptyList(), startIndex = 2, draggedCenterY = 500f))
     }
 }
