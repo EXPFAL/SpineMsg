@@ -3,6 +3,7 @@ package com.expfal.yunayu.ui.screen.report
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import com.expfal.yunayu.ui.theme.YunayuTheme
+import com.expfal.yunayu.ui.util.BudgetLineMode
 import java.time.LocalDate
 
 private fun sampleMonthTrendPoints(): List<SwissTrendPoint> = listOf(
@@ -646,6 +647,121 @@ fun ReportHeatmapDarkPreview() {
             onNavSelect = {},
             onViewDetailsClick = {},
             isDarkTheme = true,
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 760, showBackground = true)
+@Composable
+fun ReportBudgetLineMonthInsidePreview() {
+    YunayuTheme(darkTheme = false) {
+        ReportSwissContent(
+            state = sampleDenseReportState().copy(
+                budgetLineMode = BudgetLineMode.INSIDE,
+                budgetLineFractionFromBottom = 0.80f,
+                budgetLegendText = "当前月预算 ¥8,800.00",
+            ),
+            onNavSelect = {},
+            onViewDetailsClick = {},
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 760, showBackground = true)
+@Composable
+fun ReportBudgetLineMonthPinnedTopPreview() {
+    YunayuTheme(darkTheme = false) {
+        ReportSwissContent(
+            state = sampleDenseReportState().copy(
+                budgetLineMode = BudgetLineMode.PINNED_TOP,
+                budgetLineFractionFromBottom = null,
+                budgetLegendText = "↑ 当前月预算 ¥18,000.00",
+            ),
+            onNavSelect = {},
+            onViewDetailsClick = {},
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 760, showBackground = true)
+@Composable
+fun ReportBudgetLineWeeklyPreview() {
+    val weekPoints = listOf(
+        SwissTrendPoint("W47", 0.58f),
+        SwissTrendPoint("W48", 0.72f),
+        SwissTrendPoint("W49", 0.44f),
+        SwissTrendPoint("W50", 0.86f),
+        SwissTrendPoint("W51", 0.61f),
+        SwissTrendPoint("W52", 0.94f, isCurrent = true),
+    )
+    YunayuTheme(darkTheme = false) {
+        ReportSwissContent(
+            state = sampleDenseReportState().copy(
+                title = "本周支出统计",
+                deltaText = "较上周 +8%",
+                trendTitle = "近 6 周支出趋势",
+                trendAverageText = "均 ¥640.00",
+                meanLineFractionFromBottom = 0.62f,
+                trendPoints = weekPoints,
+                budgetLineMode = BudgetLineMode.INSIDE,
+                budgetLineFractionFromBottom = 0.78f,
+                budgetLegendText = "当前周预算 ¥677.41",
+            ),
+            onNavSelect = {},
+            onViewDetailsClick = {},
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 760, showBackground = true)
+@Composable
+fun ReportBudgetLineAnnualPreview() {
+    YunayuTheme(darkTheme = false) {
+        ReportSwissContent(
+            state = sampleDenseReportState().copy(
+                title = "2026 年度支出统计",
+                deltaText = "较上年 +8%",
+                trendTitle = "全年各月支出趋势",
+                trendPoints = sampleYearTrendPoints(selectedMonth = 10),
+                budgetLineMode = BudgetLineMode.INSIDE,
+                budgetLineFractionFromBottom = 0.75f,
+                budgetLegendText = "当前月预算 ¥8,000.00",
+            ),
+            onNavSelect = {},
+            onViewDetailsClick = {},
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 760, showBackground = true)
+@Composable
+fun ReportBudgetLineUnsetPreview() {
+    YunayuTheme(darkTheme = false) {
+        ReportSwissContent(
+            state = sampleDenseReportState().copy(
+                budgetLineMode = BudgetLineMode.NONE,
+                budgetLineFractionFromBottom = null,
+                budgetLegendText = "",
+            ),
+            onNavSelect = {},
+            onViewDetailsClick = {},
+        )
+    }
+}
+
+@Preview(widthDp = 360, heightDp = 820, fontScale = 1.35f, showBackground = true)
+@Composable
+fun ReportBudgetLineLargeFontWrapPreview() {
+    YunayuTheme(darkTheme = false) {
+        ReportSwissContent(
+            state = sampleDenseReportState().copy(
+                trendAverageText = "均 ¥12,840.50",
+                budgetLineMode = BudgetLineMode.PINNED_TOP,
+                budgetLineFractionFromBottom = null,
+                budgetLegendText = "↑ 当前月预算 ¥25,000.00",
+            ),
+            onNavSelect = {},
+            onViewDetailsClick = {},
         )
     }
 }

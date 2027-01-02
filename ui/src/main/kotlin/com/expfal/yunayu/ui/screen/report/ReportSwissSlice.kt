@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -57,6 +58,7 @@ import com.expfal.yunayu.ui.component.SwissNavDestination
 import com.expfal.yunayu.ui.component.SwissSpineScaffold
 import com.expfal.yunayu.ui.theme.YunayuTheme
 import com.expfal.yunayu.ui.theme.smartNavBarBottomPadding
+import com.expfal.yunayu.ui.util.BudgetLineMode
 import java.time.LocalDate
 import kotlin.math.roundToInt
 
@@ -127,6 +129,9 @@ internal data class ReportSwissUiState(
     val topSectionTitle: String = "本期大额 Top 3",
     val topEmptyText: String = "",
     val heatmap: SwissMonthHeatmap? = null,
+    val budgetLineMode: BudgetLineMode = BudgetLineMode.NONE,
+    val budgetLineFractionFromBottom: Float? = null,
+    val budgetLegendText: String = "",
 )
 
 /** 切片 3A：极限密度统计页。 */
@@ -247,6 +252,9 @@ internal fun ReportSwissContent(
                     trendPoints = state.trendPoints,
                     isLargeFontScale = isLargeFontScale,
                     onTrendPointClick = onTrendPointClick,
+                    budgetLineMode = state.budgetLineMode,
+                    budgetLineFractionFromBottom = state.budgetLineFractionFromBottom,
+                    budgetLegendText = state.budgetLegendText,
                 )
                 HorizontalDivider(color = tokens.colors.dividerSoft)
 
@@ -340,6 +348,9 @@ private fun TrendSection(
     trendPoints: List<SwissTrendPoint>,
     isLargeFontScale: Boolean,
     onTrendPointClick: ((Int) -> Unit)?,
+    budgetLineMode: BudgetLineMode = BudgetLineMode.NONE,
+    budgetLineFractionFromBottom: Float? = null,
+    budgetLegendText: String = "",
 ) {
     val tokens = YunayuTheme.tokens
     val barGap = if (trendPoints.size > 6) 4.dp else 8.dp
@@ -349,6 +360,7 @@ private fun TrendSection(
         trendPoints.size == 12 &&
         selectedIndex >= 0 &&
         (selectedIndex + 1) % 2 == 0
+    val showBudgetLegend = budgetLineMode != BudgetLineMode.NONE && budgetLegendText.isNotBlank()
 
     Column(
         modifier = Modifier
@@ -356,20 +368,29 @@ private fun TrendSection(
             .background(tokens.colors.surfaceMuted)
             .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = title,
-                style = tokens.typography.metaStrong,
-                color = tokens.colors.inkPrimary,
-            )
-            Text(
-                text = averageText,
-                style = tokens.typography.metaMono,
-                color = tokens.colors.inkSecondary,
+        if (!showBudgetLegend) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    style = tokens.typography.metaStrong,
+                    color = tokens.colors.inkPrimary,
+                )
+                Text(
+                    text = averageText,
+                    style = tokens.typography.metaMono,
+                    color = tokens.colors.inkSecondary,
+                )
+            }
+        } else {
+            TrendHeaderWithBudgetLegend(
+                title = title,
+                averageText = averageText,
+                budgetLegendText = budgetLegendText,
+                isLargeFontScale = isLargeFontScale,
             )
         }
         Spacer(Modifier.height(10.dp))
@@ -501,7 +522,215 @@ private fun TrendSection(
                     }
                 }
             }
+
+            if (budgetLineMode != BudgetLineMode.NONE) {
+                val budgetColor = tokens.colors.alertInk
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(barAreaHeight)
+                        .align(Alignment.TopStart),
+                ) {
+                    val strokePx = 1.5.dp.toPx()
+                    val y = when (budgetLineMode) {
+                        BudgetLineMode.NONE -> return@Canvas
+                        BudgetLineMode.PINNED_TOP -> strokePx / 2f
+                        BudgetLineMode.INSIDE -> {
+                            val frac = (budgetLineFractionFromBottom ?: return@Canvas).coerceIn(0f, 1f)
+                            size.height * (1f - frac)
+                        }
+                    }
+                    drawLine(
+                        color = budgetColor,
+                        start = Offset(0f, y),
+                        end = Offset(size.width, y),
+                        strokeWidth = strokePx,
+                    )
+                    val count = trendPoints.size
+                    if (count > 0) {
+                        val gapPx = barGap.toPx()
+                        val barW = (size.width - gapPx * (count - 1)) / count
+                        trendPoints.forEachIndexed { idx, pt ->
+                            val barTopY = size.height * (1f - pt.heightFraction.coerceIn(0.05f, 1f))
+                            val isCrossedDarkBar = !pt.isCurrent && barTopY <= y + 0.5f
+                            if (isCrossedDarkBar) {
+                                val left = idx * (barW + gapPx)
+                                clipRect(
+                                    left = left,
+                                    top = barTopY,
+                                    right = left + barW,
+                                    bottom = size.height,
+                                ) {
+                                    drawLine(
+                                        color = whiteLine,
+                                        start = Offset(0f, y),
+                                        end = Offset(size.width, y),
+                                        strokeWidth = strokePx,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun TrendHeaderWithBudgetLegend(
+    title: String,
+    averageText: String,
+    budgetLegendText: String,
+    isLargeFontScale: Boolean,
+) {
+    val tokens = YunayuTheme.tokens
+    val titleStyle = tokens.typography.metaStrong
+    val legendStyle = tokens.typography.metaMono
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val availablePx = with(density) { maxWidth.roundToPx() }
+        val swatchPx = with(density) { 10.dp.roundToPx() }
+        val swatchGapPx = with(density) { 4.dp.roundToPx() }
+        val legendGapPx = with(density) { 10.dp.roundToPx() }
+        val titleLegendGapPx = with(density) { 8.dp.roundToPx() }
+
+        val titleWidthPx = remember(title, titleStyle, density) {
+            textMeasurer.measure(title, titleStyle, softWrap = false, maxLines = 1).size.width
+        }
+        val avgWidthPx = remember(averageText, legendStyle, density) {
+            textMeasurer.measure(averageText, legendStyle, softWrap = false, maxLines = 1).size.width
+        }
+        val budgetWidthPx = remember(budgetLegendText, legendStyle, density) {
+            textMeasurer.measure(budgetLegendText, legendStyle, softWrap = false, maxLines = 1).size.width
+        }
+
+        val legendRowPx = swatchPx + swatchGapPx + avgWidthPx + legendGapPx +
+            swatchPx + swatchGapPx + budgetWidthPx
+        val fitsSingleHeaderRow = !isLargeFontScale &&
+            titleWidthPx + titleLegendGapPx + legendRowPx <= availablePx
+
+        if (fitsSingleHeaderRow) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    style = titleStyle,
+                    color = tokens.colors.inkPrimary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MeanLegendItem(averageText)
+                    BudgetLegendItem(budgetLegendText)
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = titleStyle,
+                    color = tokens.colors.inkPrimary,
+                )
+                if (legendRowPx <= availablePx) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        MeanLegendItem(averageText)
+                        BudgetLegendItem(budgetLegendText)
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        MeanLegendItem(averageText)
+                        BudgetLegendItem(budgetLegendText)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MeanLegendItem(text: String) {
+    val tokens = YunayuTheme.tokens
+    val lineColor = tokens.colors.inkPrimary
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Canvas(
+            modifier = Modifier
+                .width(10.dp)
+                .height(4.dp),
+        ) {
+            val strokePx = 1.5.dp.toPx()
+            val dashPx = 3.dp.toPx()
+            val gapPx = 2.dp.toPx()
+            drawLine(
+                color = lineColor,
+                start = Offset(0f, size.height / 2f),
+                end = Offset(size.width, size.height / 2f),
+                strokeWidth = strokePx,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(dashPx, gapPx), 0f),
+            )
+        }
+        Text(
+            text = text,
+            style = tokens.typography.metaMono,
+            color = tokens.colors.inkSecondary,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Visible,
+        )
+    }
+}
+
+@Composable
+private fun BudgetLegendItem(text: String) {
+    val tokens = YunayuTheme.tokens
+    val lineColor = tokens.colors.alertInk
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Canvas(
+            modifier = Modifier
+                .width(10.dp)
+                .height(4.dp),
+        ) {
+            val strokePx = 1.5.dp.toPx()
+            drawLine(
+                color = lineColor,
+                start = Offset(0f, size.height / 2f),
+                end = Offset(size.width, size.height / 2f),
+                strokeWidth = strokePx,
+            )
+        }
+        Text(
+            text = text,
+            style = tokens.typography.metaMono,
+            color = tokens.colors.alertInk,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Visible,
+        )
     }
 }
 

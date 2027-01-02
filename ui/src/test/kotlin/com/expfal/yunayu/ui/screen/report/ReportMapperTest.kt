@@ -1,10 +1,12 @@
 package com.expfal.yunayu.ui.screen.report
 
+import com.expfal.yunayu.domain.model.MonthlyBudgetSnapshot
 import com.expfal.yunayu.domain.report.model.CategoryShare
 import com.expfal.yunayu.domain.report.model.ReportPeriodType
 import com.expfal.yunayu.domain.stats.PeriodStats
 import com.expfal.yunayu.domain.stats.PeriodTrendPoint
 import com.expfal.yunayu.domain.stats.RootCategoryShare
+import com.expfal.yunayu.ui.util.BudgetLineMode
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -226,6 +228,56 @@ class ReportMapperTest {
 
         assertEquals("较上周 +3%", formatExpenseDelta(ReportPeriodType.WEEKLY, 3))
         assertEquals("较上年 -10%", formatExpenseDelta(ReportPeriodType.ANNUAL, -10))
+    }
+
+    @Test
+    fun `maps budget line mode and legend when snapshot is provided and defaults to NONE`() {
+        val stats = baseStats(
+            periodType = ReportPeriodType.MONTHLY,
+            trend = listOf(
+                PeriodTrendPoint("2026-11", "11月", LocalDate.of(2026, 11, 1), 60_000L, false),
+                PeriodTrendPoint("2026-12", "12月", LocalDate.of(2026, 12, 1), 80_000L, true),
+            ),
+        )
+        val withoutBudget = mapStatsToSwissUiState(stats, today = LocalDate.of(2027, 1, 15))
+        assertEquals(BudgetLineMode.NONE, withoutBudget.budgetLineMode)
+        assertNull(withoutBudget.budgetLineFractionFromBottom)
+        assertEquals("", withoutBudget.budgetLegendText)
+
+        val snapshot = MonthlyBudgetSnapshot(
+            monthlyBudgetCents = 100_000L,
+            spentCents = 50_000L,
+            remainingCents = 50_000L,
+            remainingDays = 17,
+            weeklyQuotaCents = 25_000L,
+            spentThisWeekCents = 10_000L,
+            weeklyRemainingCents = 15_000L,
+        )
+        val monthlyWithBudget = mapStatsToSwissUiState(
+            stats = stats,
+            today = LocalDate.of(2027, 1, 15),
+            budgetSnapshot = snapshot,
+        )
+        assertEquals(BudgetLineMode.INSIDE, monthlyWithBudget.budgetLineMode)
+        assertEquals(0.96f, monthlyWithBudget.budgetLineFractionFromBottom!!, 0.0001f)
+        assertEquals("当前月预算 ¥1,000.00", monthlyWithBudget.budgetLegendText)
+
+        val weeklyStats = baseStats(
+            periodType = ReportPeriodType.WEEKLY,
+            trend = listOf(
+                PeriodTrendPoint("2027-W01", "W01", LocalDate.of(2027, 1, 4), 10_000L, false),
+                PeriodTrendPoint("2027-W02", "W02", LocalDate.of(2027, 1, 11), 12_000L, true),
+            ),
+        )
+        // 100_000 * 7 / 31 = 22_580 (> 1.5 * 12_000 = 18_000) -> PINNED_TOP
+        val weeklyWithBudget = mapStatsToSwissUiState(
+            stats = weeklyStats,
+            today = LocalDate.of(2027, 1, 15),
+            budgetSnapshot = snapshot,
+        )
+        assertEquals(BudgetLineMode.PINNED_TOP, weeklyWithBudget.budgetLineMode)
+        assertNull(weeklyWithBudget.budgetLineFractionFromBottom)
+        assertEquals("↑ 当前周预算 ¥225.80", weeklyWithBudget.budgetLegendText)
     }
 
     private fun makeRoots(count: Int): List<RootCategoryShare> =

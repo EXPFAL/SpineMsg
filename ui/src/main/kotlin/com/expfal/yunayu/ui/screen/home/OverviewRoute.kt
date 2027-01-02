@@ -13,6 +13,7 @@ import com.expfal.yunayu.ui.component.SwissNavDestination
 import com.expfal.yunayu.ui.screen.budget.MonthlyBudgetUiState
 import com.expfal.yunayu.ui.screen.budget.MonthlyBudgetViewModel
 import com.expfal.yunayu.ui.screen.stream.StreamDrillRequest
+import com.expfal.yunayu.ui.util.buildOverviewPacing
 import com.expfal.yunayu.ui.util.formatCents
 import com.expfal.yunayu.ui.util.localDateOf
 import java.time.DayOfWeek
@@ -234,6 +235,12 @@ internal fun mapToOverviewUiState(
         todayDayLabel = WEEKDAY_CN[todayDayIdx],
         weekStartMs = weekStartMs,
         weekEndMs = weekEndMs,
+        pacing = buildOverviewPacing(
+            snapshot = snapshot,
+            budgetConfigured = budgetConfigured,
+            isOverBudget = isOverBudget,
+            today = today,
+        ),
     )
 }
 
