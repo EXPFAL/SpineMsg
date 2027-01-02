@@ -2,6 +2,7 @@ package com.expfal.yunayu.ui.screen.home
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.layout.SubcomposeLayout
@@ -53,6 +55,9 @@ import com.expfal.yunayu.ui.component.SwissNavDestination
 import com.expfal.yunayu.ui.component.SwissSpineScaffold
 import com.expfal.yunayu.ui.theme.YunayuTheme
 import com.expfal.yunayu.ui.theme.smartNavBarBottomPadding
+import com.expfal.yunayu.ui.util.BudgetPaceStatus
+import com.expfal.yunayu.ui.util.OverviewPacingUi
+import kotlin.math.roundToInt
 
 /** 日节奏柱状条模型。 */
 data class DailyRhythmBar(
@@ -397,6 +402,7 @@ data class OverviewUiState(
     val todayDayLabel: String = "四",
     val weekStartMs: Long = 0L,
     val weekEndMs: Long = 0L,
+    val pacing: OverviewPacingUi? = null,
 )
 
 /** 切片 1：主焦点 · 「览」（超支原地变色，不切换页面）。 */
@@ -749,43 +755,50 @@ private fun OverviewHeroRow(
 
                     Spacer(Modifier.height(12.dp))
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (state.isOverBudget) {
-                            Box(
-                                modifier = Modifier
-                                    .background(tokens.colors.alertBadgeBg, tokens.shapes.sharp)
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                            ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (state.isOverBudget) {
+                                Box(
+                                    modifier = Modifier
+                                        .background(tokens.colors.alertBadgeBg, tokens.shapes.sharp)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        text = state.monthRemainingOrOverBadge,
+                                        style = tokens.typography.metaMono.copy(fontWeight = FontWeight.Bold),
+                                        color = tokens.colors.alertBadgeFg,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                            } else {
                                 Text(
                                     text = state.monthRemainingOrOverBadge,
-                                    style = tokens.typography.metaMono.copy(fontWeight = FontWeight.Bold),
-                                    color = tokens.colors.alertBadgeFg,
+                                    style = tokens.typography.metaMono,
+                                    color = tokens.colors.inkSecondary,
                                     maxLines = 1,
-                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
                             }
-                        } else {
+                            Spacer(Modifier.width(6.dp))
                             Text(
-                                text = state.monthRemainingOrOverBadge,
+                                text = state.remainingDaysText,
                                 style = tokens.typography.metaMono,
                                 color = tokens.colors.inkSecondary,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
+                                softWrap = false,
                             )
                         }
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = state.remainingDaysText,
-                            style = tokens.typography.metaMono,
-                            color = tokens.colors.inkSecondary,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
+
+                        if (state.pacing != null) {
+                            Spacer(Modifier.height(8.dp))
+                            BudgetPacingRuler(pacing = state.pacing)
+                        }
                     }
                 }
             }
@@ -899,6 +912,163 @@ private fun OverviewHeroRow(
             thickness = tokens.dimens.borderStructural,
             color = tokens.colors.inkPrimary,
         )
+    }
+}
+
+@Composable
+private fun BudgetPacingRuler(
+    pacing: OverviewPacingUi,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = YunayuTheme.tokens
+    val trackColor = tokens.colors.chartTrack
+    val fillColor = if (pacing.status == BudgetPaceStatus.OVER) {
+        tokens.colors.alertBlockFill
+    } else {
+        tokens.colors.inkPrimary
+    }
+    val tickBaseColor = tokens.colors.inkPrimary
+    val tickOverlapColor = if (pacing.status == BudgetPaceStatus.OVER) {
+        tokens.colors.spineText
+    } else {
+        tokens.colors.paperPure
+    }
+
+    val leftColor = when (pacing.status) {
+        BudgetPaceStatus.FAST, BudgetPaceStatus.OVER -> tokens.colors.alertInk
+        BudgetPaceStatus.NORMAL, BudgetPaceStatus.NO_QUOTA, BudgetPaceStatus.UNSET -> tokens.colors.inkSecondary
+    }
+    val leftStyle = when (pacing.status) {
+        BudgetPaceStatus.FAST, BudgetPaceStatus.OVER -> tokens.typography.metaMono.copy(fontWeight = FontWeight.Bold)
+        BudgetPaceStatus.NORMAL, BudgetPaceStatus.NO_QUOTA, BudgetPaceStatus.UNSET -> tokens.typography.metaMono
+    }
+    val rightColor = when (pacing.status) {
+        BudgetPaceStatus.OVER -> tokens.colors.alertInk
+        BudgetPaceStatus.NO_QUOTA -> tokens.colors.inkSecondary
+        BudgetPaceStatus.NORMAL, BudgetPaceStatus.FAST, BudgetPaceStatus.UNSET -> tokens.colors.inkPrimary
+    }
+    val rightStyle = tokens.typography.metaMono
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {
+                contentDescription = pacing.contentDescription
+            },
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(10.dp),
+        ) {
+            val trackHeightPx = 6.dp.toPx().coerceAtMost(size.height)
+            val trackTop = (size.height - trackHeightPx) / 2f
+            drawRect(
+                color = trackColor,
+                topLeft = Offset(0f, trackTop),
+                size = Size(size.width, trackHeightPx),
+            )
+
+            val fillWidthPx = size.width * pacing.spendFillFraction.coerceIn(0f, 1f)
+            if (fillWidthPx > 0f) {
+                drawRect(
+                    color = fillColor,
+                    topLeft = Offset(0f, trackTop),
+                    size = Size(fillWidthPx, trackHeightPx),
+                )
+            }
+
+            val tickWidthPx = 2.dp.roundToPx().coerceAtLeast(1).toFloat().coerceAtMost(size.width)
+            val tickLeft = ((size.width - tickWidthPx) * pacing.timeTickFraction.coerceIn(0f, 1f))
+                .roundToInt()
+                .toFloat()
+            drawRect(
+                color = tickBaseColor,
+                topLeft = Offset(tickLeft, 0f),
+                size = Size(tickWidthPx, size.height),
+            )
+
+            if (fillWidthPx > 0f) {
+                val overlapLeft = maxOf(tickLeft, 0f)
+                val overlapRight = minOf(tickLeft + tickWidthPx, fillWidthPx)
+                if (overlapRight > overlapLeft) {
+                    drawRect(
+                        color = tickOverlapColor,
+                        topLeft = Offset(overlapLeft, trackTop),
+                        size = Size(overlapRight - overlapLeft, trackHeightPx),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
+
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val density = LocalDensity.current
+            val textMeasurer = rememberTextMeasurer()
+            val availablePx = with(density) { maxWidth.roundToPx() }
+            val gapPx = with(density) { 8.dp.roundToPx() }
+            val leftWidthPx = remember(pacing.leftText, leftStyle, density) {
+                textMeasurer.measure(
+                    text = pacing.leftText,
+                    style = leftStyle,
+                    softWrap = false,
+                    maxLines = 1,
+                ).size.width
+            }
+            val rightWidthPx = remember(pacing.rightText, rightStyle, density) {
+                textMeasurer.measure(
+                    text = pacing.rightText,
+                    style = rightStyle,
+                    softWrap = false,
+                    maxLines = 1,
+                ).size.width
+            }
+            val fitsSingleLine = leftWidthPx + gapPx + rightWidthPx <= availablePx
+
+            if (fitsSingleLine) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = pacing.leftText,
+                        style = leftStyle,
+                        color = leftColor,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Text(
+                        text = pacing.rightText,
+                        style = rightStyle,
+                        color = rightColor,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = pacing.leftText,
+                        style = leftStyle,
+                        color = leftColor,
+                        maxLines = 2,
+                    )
+                    Text(
+                        text = pacing.rightText,
+                        style = rightStyle,
+                        color = rightColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Visible,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1507,12 +1677,12 @@ private fun MosaicCell(
         else -> tokens.colors.transferSurface
     }
     val primaryTextColor = when (rank) {
-        0 -> if (isOverBudget) Color(0xFFFAFAFA) else tokens.colors.voltStroke
+        0 -> if (isOverBudget) tokens.colors.spineText else tokens.colors.voltStroke
         1 -> tokens.colors.spineText
         else -> tokens.colors.inkPrimary
     }
     val secondaryTextColor = when (rank) {
-        0 -> if (isOverBudget) Color(0xFFFAFAFA) else tokens.colors.voltStroke
+        0 -> if (isOverBudget) tokens.colors.spineText else tokens.colors.voltStroke
         1 -> tokens.colors.spineMuted
         else -> tokens.colors.inkSecondary
     }

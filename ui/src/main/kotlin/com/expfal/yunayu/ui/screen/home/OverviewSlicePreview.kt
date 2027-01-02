@@ -11,6 +11,8 @@ import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.tooling.preview.Preview
 import com.expfal.yunayu.ui.theme.YunayuTheme
+import com.expfal.yunayu.ui.util.BudgetPaceStatus
+import com.expfal.yunayu.ui.util.OverviewPacingUi
 
 private val SampleNormalHeldAccounts = listOf(
     HeldAccountLine("微信零钱", "¥1,280.50"),
@@ -537,6 +539,190 @@ fun OverviewMosaicFiveDarkPreview() {
     YunayuTheme(darkTheme = true) {
         OverviewContent(
             state = sampleFiveOverviewState(),
+            onNavSelect = {},
+            onBlockClick = {},
+            onToggleFunds = {},
+            isDarkTheme = true,
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 760, showBackground = true)
+@Composable
+fun OverviewPacingNormalPreview() {
+    val state = sampleNormalOverviewState().copy(
+        pacing = OverviewPacingUi(
+            status = BudgetPaceStatus.NORMAL,
+            spendFillFraction = 0.30f,
+            timeTickFraction = 4f / 7f,
+            leftText = "节奏正常",
+            rightText = "日均 ¥104.88",
+            contentDescription = "本周预算节奏正常，已用 30%，时间进度 57%，日均安全 ¥104.88",
+        ),
+    )
+    YunayuTheme(darkTheme = false) {
+        OverviewContent(
+            state = state,
+            onNavSelect = {},
+            onBlockClick = {},
+            onToggleFunds = {},
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 760, showBackground = true)
+@Composable
+fun OverviewPacingFastPreview() {
+    val state = sampleNormalOverviewState().copy(
+        heroInt = "140",
+        heroDecimal = ".00",
+        pacing = OverviewPacingUi(
+            status = BudgetPaceStatus.FAST,
+            spendFillFraction = 0.77f,
+            timeTickFraction = 3f / 7f,
+            leftText = "偏快",
+            rightText = "照此约 ¥1,073.33",
+            contentDescription = "本周预算消耗偏快，照此本周约花 ¥1,073.33",
+        ),
+    )
+    YunayuTheme(darkTheme = false) {
+        OverviewContent(
+            state = state,
+            onNavSelect = {},
+            onBlockClick = {},
+            onToggleFunds = {},
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 760, showBackground = true)
+@Composable
+fun OverviewPacingOverPreview() {
+    val state = sampleOverBudgetOverviewState().copy(
+        pacing = OverviewPacingUi(
+            status = BudgetPaceStatus.OVER,
+            spendFillFraction = 1f,
+            timeTickFraction = 4f / 7f,
+            leftText = "本周已超",
+            rightText = "日均 ¥0.00",
+            contentDescription = "本周预算已超",
+        ),
+    )
+    YunayuTheme(darkTheme = false) {
+        OverviewContent(
+            state = state,
+            onNavSelect = {},
+            onBlockClick = {},
+            onToggleFunds = {},
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 760, showBackground = true)
+@Composable
+fun OverviewPacingUnsetPreview() {
+    val state = sampleNormalOverviewState().copy(
+        budgetConfigured = false,
+        pacing = null,
+    )
+    YunayuTheme(darkTheme = false) {
+        OverviewContent(
+            state = state,
+            onNavSelect = {},
+            onBlockClick = {},
+            onToggleFunds = {},
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 760, showBackground = true)
+@Composable
+fun OverviewPacingShortWeekPreview() {
+    val state = sampleNormalOverviewState().copy(
+        weekCode = "W53",
+        remainingDaysText = "剩 2 天",
+        pacing = OverviewPacingUi(
+            status = BudgetPaceStatus.NORMAL,
+            spendFillFraction = 0.40f,
+            timeTickFraction = 2f / 3f,
+            leftText = "节奏正常",
+            rightText = "日均 ¥90.00",
+            contentDescription = "本周预算节奏正常，已用 40%，时间进度 66%，日均安全 ¥90.00",
+        ),
+    )
+    YunayuTheme(darkTheme = false) {
+        OverviewContent(
+            state = state,
+            onNavSelect = {},
+            onBlockClick = {},
+            onToggleFunds = {},
+        )
+    }
+}
+
+@Preview(widthDp = 360, heightDp = 640, fontScale = 1.3f, showBackground = true)
+@Composable
+fun OverviewPacingCompactLargeFontPreview() {
+    val state = sampleNormalOverviewState().copy(
+        pacing = OverviewPacingUi(
+            status = BudgetPaceStatus.FAST,
+            spendFillFraction = 0.80f,
+            timeTickFraction = 3f / 7f,
+            leftText = "偏快",
+            rightText = "照此约 ¥123,456.78",
+            contentDescription = "本周预算消耗偏快，照此本周约花 ¥123,456.78",
+        ),
+    )
+    YunayuTheme(darkTheme = false) {
+        OverviewContent(
+            state = state,
+            onNavSelect = {},
+            onBlockClick = {},
+            onToggleFunds = {},
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 760, showBackground = true)
+@Composable
+fun OverviewPacingDarkPreview() {
+    val state = sampleNormalOverviewState().copy(
+        pacing = OverviewPacingUi(
+            status = BudgetPaceStatus.NORMAL,
+            spendFillFraction = 0.35f,
+            timeTickFraction = 4f / 7f,
+            leftText = "节奏正常",
+            rightText = "日均 ¥104.88",
+            contentDescription = "本周预算节奏正常，已用 35%，时间进度 57%，日均安全 ¥104.88",
+        ),
+    )
+    YunayuTheme(darkTheme = true) {
+        OverviewContent(
+            state = state,
+            onNavSelect = {},
+            onBlockClick = {},
+            onToggleFunds = {},
+            isDarkTheme = true,
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 760, showBackground = true)
+@Composable
+fun OverviewPacingDarkOverPreview() {
+    val state = sampleOverBudgetOverviewState().copy(
+        pacing = OverviewPacingUi(
+            status = BudgetPaceStatus.OVER,
+            spendFillFraction = 1f,
+            timeTickFraction = 4f / 7f,
+            leftText = "本周已超",
+            rightText = "日均 ¥0.00",
+            contentDescription = "本周预算已超",
+        ),
+    )
+    YunayuTheme(darkTheme = true) {
+        OverviewContent(
+            state = state,
             onNavSelect = {},
             onBlockClick = {},
             onToggleFunds = {},

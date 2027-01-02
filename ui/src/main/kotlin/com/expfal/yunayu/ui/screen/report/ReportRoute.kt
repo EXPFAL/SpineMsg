@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.expfal.yunayu.domain.model.MonthlyBudgetSnapshot
 import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.domain.report.model.ReportPeriodType
 import com.expfal.yunayu.domain.stats.PeriodStats
@@ -33,6 +34,7 @@ import com.expfal.yunayu.ui.screen.stream.StreamDrillRequest
 import com.expfal.yunayu.ui.theme.YunayuTheme
 import com.expfal.yunayu.ui.util.formatCents
 import com.expfal.yunayu.ui.util.formatDate
+import com.expfal.yunayu.ui.util.scaleTrendWithBudget
 import java.math.BigInteger
 import java.time.LocalDate
 import java.util.Locale
@@ -98,8 +100,8 @@ internal fun ReportRoute(
         mutableStateOf(false)
     }
     val today = LocalDate.now()
-    val swissState = remember(stats, restExpanded, today) {
-        mapStatsToSwissUiState(stats, restExpanded, today)
+    val swissState = remember(stats, restExpanded, today, uiState.budgetSnapshot) {
+        mapStatsToSwissUiState(stats, restExpanded, today, uiState.budgetSnapshot)
     }
 
     ReportSwissContent(
@@ -237,6 +239,7 @@ internal fun mapStatsToSwissUiState(
     stats: PeriodStats,
     restExpanded: Boolean = false,
     today: LocalDate = LocalDate.now(),
+    budgetSnapshot: MonthlyBudgetSnapshot? = null,
 ): ReportSwissUiState {
     val netSign = if (stats.netCents >= 0L) "+¥" else "-¥"
     val titlePrefix = when (stats.periodType) {
@@ -248,7 +251,23 @@ internal fun mapStatsToSwissUiState(
     val trendList = stats.trend
     val maxTrend = trendList.maxOfOrNull { it.expenseCents }?.coerceAtLeast(1L) ?: 1L
     val avgTrend = if (trendList.isNotEmpty()) trendList.sumOf { it.expenseCents } / trendList.size else 0L
-    val trendPoints = trendList.map { pt ->
+    val legacyBarFractions = trendList.map { pt ->
+        if (pt.expenseCents > 0L) {
+            (pt.expenseCents.toFloat() / maxTrend).coerceIn(0.12f, 0.96f)
+        } else {
+            0.05f
+        }
+    }
+    val legacyMeanFrac = if (avgTrend > 0L) (avgTrend.toFloat() / maxTrend).coerceIn(0.08f, 0.96f) else 0f
+    val budgetScale = scaleTrendWithBudget(
+        expenses = trendList.map { it.expenseCents },
+        periodType = stats.periodType,
+        budgetSnapshot = budgetSnapshot,
+        today = today,
+        legacyBarFractions = legacyBarFractions,
+        legacyMeanFraction = legacyMeanFrac,
+    )
+    val trendPoints = trendList.mapIndexed { index, pt ->
         val axisLabel = if (stats.periodType == ReportPeriodType.ANNUAL) {
             pt.anchorDate.monthValue.toString()
         } else {
@@ -256,16 +275,12 @@ internal fun mapStatsToSwissUiState(
         }
         SwissTrendPoint(
             label = pt.shortLabel,
-            heightFraction = if (pt.expenseCents > 0L) {
-                (pt.expenseCents.toFloat() / maxTrend).coerceIn(0.12f, 0.96f)
-            } else {
-                0.05f
-            },
+            heightFraction = budgetScale.barFractions.getOrElse(index) { 0.05f },
             isCurrent = pt.isSelected,
             axisLabel = axisLabel,
         )
     }
-    val meanFrac = if (avgTrend > 0L) (avgTrend.toFloat() / maxTrend).coerceIn(0.08f, 0.96f) else 0f
+    val meanFrac = budgetScale.meanFraction
 
     val categorySection = buildCategorySection(stats)
 
@@ -321,6 +336,9 @@ internal fun mapStatsToSwissUiState(
         topSectionTitle = "本期大额 Top ${topRows.size}",
         topEmptyText = if (topRows.isEmpty()) "本期没有支出记录" else "",
         heatmap = heatmap,
+        budgetLineMode = budgetScale.mode,
+        budgetLineFractionFromBottom = budgetScale.budgetFraction,
+        budgetLegendText = budgetScale.budgetLegendText,
     )
 }
 

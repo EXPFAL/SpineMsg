@@ -6,6 +6,7 @@ import com.expfal.yunayu.domain.model.RecentTransaction
 import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.ui.screen.budget.MonthlyBudgetUiState
 import com.expfal.yunayu.ui.screen.stream.StreamDrillRequest
+import com.expfal.yunayu.ui.util.BudgetPaceStatus
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -593,5 +594,77 @@ class OverviewMapperTest {
         val action = resolveOverviewBlockClick(block, weekStartMs, weekEndMs)
 
         assertEquals(OverviewBlockClickAction.EditTransaction(5L), action)
+    }
+
+    @Test
+    fun `maps pacing status and texts across normal fast over and unset budget states`() {
+        val wednesday = LocalDate.of(2026, 12, 30) // budget week 12-28..01-01: T=4, elapsed=3, daysLeft=2
+        val homeState = HomeUiState(loading = false, accountsReady = true, heldCents = 100_000L)
+
+        // NORMAL: 25% used on day 3 of 4 (time 75%)
+        val normalBudget = MonthlyBudgetUiState(
+            loading = false,
+            budgetCents = 200_000L,
+            snapshot = MonthlyBudgetSnapshot(
+                monthlyBudgetCents = 200_000L,
+                spentCents = 10_000L,
+                remainingCents = 190_000L,
+                remainingDays = 2,
+                weeklyQuotaCents = 40_000L,
+                spentThisWeekCents = 10_000L,
+                weeklyRemainingCents = 30_000L,
+            ),
+        )
+        val normalUi = mapToOverviewUiState(homeState, normalBudget, false, today = wednesday, zoneId = zone)
+        val normalPacing = requireNotNull(normalUi.pacing)
+        assertEquals(BudgetPaceStatus.NORMAL, normalPacing.status)
+        assertEquals("节奏正常", normalPacing.leftText)
+        assertEquals("日均 ¥150.00", normalPacing.rightText)
+
+        // FAST: Tuesday (elapsed=2, T=7) with 60% used (> 2/7 + 0.15 = 43.6%)
+        val tuesdayMidMonth = LocalDate.of(2026, 3, 10)
+        val fastBudget = MonthlyBudgetUiState(
+            loading = false,
+            budgetCents = 200_000L,
+            snapshot = MonthlyBudgetSnapshot(
+                monthlyBudgetCents = 200_000L,
+                spentCents = 60_000L,
+                remainingCents = 140_000L,
+                remainingDays = 22,
+                weeklyQuotaCents = 100_000L,
+                spentThisWeekCents = 60_000L,
+                weeklyRemainingCents = 40_000L,
+            ),
+        )
+        val fastUi = mapToOverviewUiState(homeState, fastBudget, false, today = tuesdayMidMonth, zoneId = zone)
+        val fastPacing = requireNotNull(fastUi.pacing)
+        assertEquals(BudgetPaceStatus.FAST, fastPacing.status)
+        assertEquals("偏快", fastPacing.leftText)
+        assertEquals("照此约 ¥2,100.00", fastPacing.rightText)
+
+        // OVER
+        val overBudget = MonthlyBudgetUiState(
+            loading = false,
+            budgetCents = 200_000L,
+            snapshot = MonthlyBudgetSnapshot(
+                monthlyBudgetCents = 200_000L,
+                spentCents = 70_000L,
+                remainingCents = 130_000L,
+                remainingDays = 2,
+                weeklyQuotaCents = 60_000L,
+                spentThisWeekCents = 70_000L,
+                weeklyRemainingCents = 0L,
+            ),
+        )
+        val overUi = mapToOverviewUiState(homeState, overBudget, false, today = wednesday, zoneId = zone)
+        val overPacing = requireNotNull(overUi.pacing)
+        assertEquals(BudgetPaceStatus.OVER, overPacing.status)
+        assertEquals("本周已超", overPacing.leftText)
+        assertEquals("日均 ¥0.00", overPacing.rightText)
+
+        // UNSET
+        val unsetBudget = MonthlyBudgetUiState(loading = false, budgetCents = 0L, snapshot = null)
+        val unsetUi = mapToOverviewUiState(homeState, unsetBudget, false, today = wednesday, zoneId = zone)
+        assertNull(unsetUi.pacing)
     }
 }
