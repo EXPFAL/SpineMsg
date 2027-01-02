@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.expfal.yunayu.domain.model.Account
+import com.expfal.yunayu.domain.model.AccountBalance
 import com.expfal.yunayu.domain.model.AccountWithTransactionCount
 import com.expfal.yunayu.domain.model.AutoBackupConfig
 import com.expfal.yunayu.domain.model.Subscription
@@ -33,6 +34,7 @@ import com.expfal.yunayu.ui.component.CategoryBadge
 import com.expfal.yunayu.ui.component.SwissNavDestination
 import com.expfal.yunayu.ui.component.SwissSpineScaffold
 import com.expfal.yunayu.ui.component.SwissTagPickerCard
+import com.expfal.yunayu.ui.screen.accountmanage.AccountEmptyState
 import com.expfal.yunayu.ui.screen.accountmanage.AccountListContent
 import com.expfal.yunayu.ui.screen.backup.BackupContent
 import com.expfal.yunayu.ui.screen.backup.BackupUiState
@@ -49,6 +51,18 @@ private val sampleAccounts = listOf(
     Account(id = 3L, name = "现金钱包", initialBalanceCents = 35000L),
 )
 
+private val sampleAccountRows = listOf(
+    AccountWithTransactionCount(sampleAccounts[0], 48),
+    AccountWithTransactionCount(sampleAccounts[1], 19),
+    AccountWithTransactionCount(sampleAccounts[2], 6),
+)
+
+private val sampleAccountBalances = listOf(
+    AccountBalance(accountId = 1L, accountName = "微信零钱", balanceCents = 118000L),
+    AccountBalance(accountId = 2L, accountName = "招商银行卡", balanceCents = 2640050L),
+    AccountBalance(accountId = 3L, accountName = "现金钱包", balanceCents = -3500L),
+)
+
 @Preview(name = "StageC - 资·账户", widthDp = 390, heightDp = 760, showBackground = true)
 @Composable
 private fun StageCAccountsPreview() {
@@ -59,15 +73,156 @@ private fun StageCAccountsPreview() {
             onSelect = {},
             containerColor = YunayuTheme.tokens.colors.canvasStone,
         ) {
-            AccountListContent(
-                rows = listOf(
-                    AccountWithTransactionCount(sampleAccounts[0], 48),
-                    AccountWithTransactionCount(sampleAccounts[1], 19),
-                    AccountWithTransactionCount(sampleAccounts[2], 6),
-                ),
-                onEdit = {},
-                onDelete = {},
-            )
+            Column {
+                AssetsTopBar(
+                    activeTab = AssetsTab.ACCOUNTS,
+                    addIsVolt = true,
+                    onSelectTab = {},
+                    onAddClick = {},
+                )
+                AccountListContent(
+                    rows = sampleAccountRows,
+                    balances = sampleAccountBalances,
+                    balancesReady = true,
+                    balancesFailed = false,
+                    onEdit = {},
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "资·账户 · 360 小屏", widthDp = 360, heightDp = 640, showBackground = true)
+@Composable
+private fun AccountsCompact360Preview() {
+    val longAccounts = listOf(
+        AccountWithTransactionCount(
+            Account(id = 1L, name = "中国农业银行日常校园联名储蓄卡", initialBalanceCents = 500000L),
+            128,
+        ),
+        AccountWithTransactionCount(sampleAccounts[0], 48),
+    )
+    val longBalances = listOf(
+        AccountBalance(accountId = 1L, accountName = "中国农业银行日常校园联名储蓄卡", balanceCents = -12345678L),
+        AccountBalance(accountId = 2L, accountName = "微信零钱", balanceCents = 118000L),
+    )
+    val fixedRows = listOf(
+        longAccounts[0],
+        AccountWithTransactionCount(sampleAccounts[0].copy(id = 2L), 48),
+    )
+    YunayuTheme(darkTheme = false) {
+        SwissSpineScaffold(
+            active = SwissNavDestination.ASSETS,
+            weekCode = "W52",
+            onSelect = {},
+            containerColor = YunayuTheme.tokens.colors.canvasStone,
+        ) {
+            Column {
+                AssetsTopBar(
+                    activeTab = AssetsTab.ACCOUNTS,
+                    addIsVolt = true,
+                    onSelectTab = {},
+                    onAddClick = {},
+                )
+                AccountListContent(
+                    rows = fixedRows,
+                    balances = longBalances,
+                    balancesReady = true,
+                    balancesFailed = false,
+                    onEdit = {},
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "资·账户 · 大字号", widthDp = 360, heightDp = 760, fontScale = 1.35f, showBackground = true)
+@Composable
+private fun AccountsLargeFontPreview() {
+    AccountsCompact360Preview()
+}
+
+@Preview(name = "资·账户 · 含未指定", widthDp = 390, heightDp = 760, showBackground = true)
+@Composable
+private fun AccountsWithUnspecifiedPreview() {
+    YunayuTheme(darkTheme = false) {
+        SwissSpineScaffold(
+            active = SwissNavDestination.ASSETS,
+            weekCode = "W52",
+            onSelect = {},
+            containerColor = YunayuTheme.tokens.colors.canvasStone,
+        ) {
+            Column {
+                AssetsTopBar(
+                    activeTab = AssetsTab.ACCOUNTS,
+                    addIsVolt = true,
+                    onSelectTab = {},
+                    onAddClick = {},
+                )
+                AccountListContent(
+                    rows = sampleAccountRows,
+                    balances = sampleAccountBalances + AccountBalance(
+                        accountId = null,
+                        accountName = null,
+                        balanceCents = -3500L,
+                    ),
+                    balancesReady = true,
+                    balancesFailed = false,
+                    onEdit = {},
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "资·账户 · 余额失败", widthDp = 390, heightDp = 760, showBackground = true)
+@Composable
+private fun AccountsBalancesFailedPreview() {
+    YunayuTheme(darkTheme = false) {
+        SwissSpineScaffold(
+            active = SwissNavDestination.ASSETS,
+            weekCode = "W52",
+            onSelect = {},
+            containerColor = YunayuTheme.tokens.colors.canvasStone,
+        ) {
+            Column {
+                AssetsTopBar(
+                    activeTab = AssetsTab.ACCOUNTS,
+                    addIsVolt = true,
+                    onSelectTab = {},
+                    onAddClick = {},
+                )
+                AccountListContent(
+                    rows = sampleAccountRows,
+                    balances = emptyList(),
+                    balancesReady = true,
+                    balancesFailed = true,
+                    onEdit = {},
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "资·账户 · 空态", widthDp = 390, heightDp = 760, showBackground = true)
+@Composable
+private fun AccountsEmptyPreview() {
+    YunayuTheme(darkTheme = false) {
+        SwissSpineScaffold(
+            active = SwissNavDestination.ASSETS,
+            weekCode = "W52",
+            onSelect = {},
+            containerColor = YunayuTheme.tokens.colors.canvasStone,
+        ) {
+            Column {
+                AssetsTopBar(
+                    activeTab = AssetsTab.ACCOUNTS,
+                    addIsVolt = true,
+                    onSelectTab = {},
+                    onAddClick = {},
+                )
+                AccountEmptyState(modifier = Modifier.fillMaxWidth())
+            }
         }
     }
 }
@@ -89,6 +244,15 @@ private fun StageCSubscriptionsPreview() {
         ),
         Subscription(
             id = 2L,
+            name = "Apple Music 学生版",
+            amountCents = 600L,
+            billingCycle = SubscriptionBillingCycle.MONTHLY,
+            note = null,
+            isActive = true,
+            billingStartAt = now + 2L * dayMs,
+        ),
+        Subscription(
+            id = 3L,
             name = "JetBrains All Products",
             amountCents = 118800L,
             billingCycle = SubscriptionBillingCycle.YEARLY,
@@ -97,7 +261,7 @@ private fun StageCSubscriptionsPreview() {
             billingStartAt = now - 20L * dayMs,
         ),
         Subscription(
-            id = 3L,
+            id = 4L,
             name = "视频会员",
             amountCents = 1980L,
             billingCycle = SubscriptionBillingCycle.MONTHLY,
@@ -113,21 +277,195 @@ private fun StageCSubscriptionsPreview() {
             onSelect = {},
             containerColor = YunayuTheme.tokens.colors.canvasStone,
         ) {
-            SubscriptionContent(
-                uiState = SubscriptionManageUiState(
-                    loading = false,
-                    subscriptions = subs,
-                    accounts = sampleAccounts,
-                    selectedAccountId = 1L,
-                    totalMonthlyCents = 12000L,
-                    activeCount = 2,
-                    dueCount = 1,
-                ),
-                onEdit = {},
-                onDelete = {},
-                onPostCharge = {},
-                onPostAllDue = {},
-                onSelectAccount = {},
+            Column {
+                AssetsTopBar(
+                    activeTab = AssetsTab.SUBSCRIPTIONS,
+                    addIsVolt = false,
+                    onSelectTab = {},
+                    onAddClick = {},
+                )
+                SubscriptionContent(
+                    uiState = SubscriptionManageUiState(
+                        loading = false,
+                        subscriptions = subs,
+                        accounts = sampleAccounts,
+                        selectedAccountId = 1L,
+                        totalMonthlyCents = 12600L,
+                        activeCount = 3,
+                        dueCount = 2,
+                    ),
+                    onEdit = {},
+                    onPostCharge = {},
+                    onPostAllDue = {},
+                    onSelectAccount = {},
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "资·订阅 · 无到期", widthDp = 390, heightDp = 760, showBackground = true)
+@Composable
+private fun SubscriptionsNoDuePreview() {
+    val now = System.currentTimeMillis()
+    val dayMs = 86_400_000L
+    val subs = listOf(
+        Subscription(
+            id = 1L,
+            name = "JetBrains All Products",
+            amountCents = 118800L,
+            billingCycle = SubscriptionBillingCycle.YEARLY,
+            note = "年付折算月均",
+            isActive = true,
+            billingStartAt = now - 20L * dayMs,
+        ),
+        Subscription(
+            id = 2L,
+            name = "视频会员",
+            amountCents = 1980L,
+            billingCycle = SubscriptionBillingCycle.MONTHLY,
+            note = null,
+            isActive = false,
+            billingStartAt = now - 60L * dayMs,
+        ),
+    )
+    YunayuTheme(darkTheme = false) {
+        SwissSpineScaffold(
+            active = SwissNavDestination.ASSETS,
+            weekCode = "W52",
+            onSelect = {},
+            containerColor = YunayuTheme.tokens.colors.canvasStone,
+        ) {
+            Column {
+                AssetsTopBar(
+                    activeTab = AssetsTab.SUBSCRIPTIONS,
+                    addIsVolt = true,
+                    onSelectTab = {},
+                    onAddClick = {},
+                )
+                SubscriptionContent(
+                    uiState = SubscriptionManageUiState(
+                        loading = false,
+                        subscriptions = subs,
+                        accounts = sampleAccounts,
+                        selectedAccountId = 1L,
+                        totalMonthlyCents = 9900L,
+                        activeCount = 1,
+                        dueCount = 0,
+                    ),
+                    onEdit = {},
+                    onPostCharge = {},
+                    onPostAllDue = {},
+                    onSelectAccount = {},
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "资·订阅 · 大字号", widthDp = 360, heightDp = 760, fontScale = 1.35f, showBackground = true)
+@Composable
+private fun SubscriptionsLargeFontPreview() {
+    val now = System.currentTimeMillis()
+    val dayMs = 86_400_000L
+    val subs = listOf(
+        Subscription(
+            id = 1L,
+            name = "JetBrains All Products 个人全套专业版年度订阅",
+            amountCents = 1188000L,
+            billingCycle = SubscriptionBillingCycle.YEARLY,
+            note = "大字号与超长名称压力测试",
+            isActive = true,
+            billingStartAt = now - 35L * dayMs,
+        ),
+    )
+    YunayuTheme(darkTheme = false) {
+        SwissSpineScaffold(
+            active = SwissNavDestination.ASSETS,
+            weekCode = "W52",
+            onSelect = {},
+            containerColor = YunayuTheme.tokens.colors.canvasStone,
+        ) {
+            Column {
+                AssetsTopBar(
+                    activeTab = AssetsTab.SUBSCRIPTIONS,
+                    addIsVolt = false,
+                    onSelectTab = {},
+                    onAddClick = {},
+                )
+                SubscriptionContent(
+                    uiState = SubscriptionManageUiState(
+                        loading = false,
+                        subscriptions = subs,
+                        accounts = sampleAccounts,
+                        selectedAccountId = 1L,
+                        totalMonthlyCents = 99000L,
+                        activeCount = 1,
+                        dueCount = 1,
+                    ),
+                    onEdit = {},
+                    onPostCharge = {},
+                    onPostAllDue = {},
+                    onSelectAccount = {},
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "资·订阅 · 空态", widthDp = 390, heightDp = 760, showBackground = true)
+@Composable
+private fun SubscriptionsEmptyPreview() {
+    YunayuTheme(darkTheme = false) {
+        SwissSpineScaffold(
+            active = SwissNavDestination.ASSETS,
+            weekCode = "W52",
+            onSelect = {},
+            containerColor = YunayuTheme.tokens.colors.canvasStone,
+        ) {
+            Column {
+                AssetsTopBar(
+                    activeTab = AssetsTab.SUBSCRIPTIONS,
+                    addIsVolt = true,
+                    onSelectTab = {},
+                    onAddClick = {},
+                )
+                SubscriptionContent(
+                    uiState = SubscriptionManageUiState(
+                        loading = false,
+                        subscriptions = emptyList(),
+                        accounts = sampleAccounts,
+                        selectedAccountId = 1L,
+                        totalMonthlyCents = 0L,
+                        activeCount = 0,
+                        dueCount = 0,
+                    ),
+                    onEdit = {},
+                    onPostCharge = {},
+                    onPostAllDue = {},
+                    onSelectAccount = {},
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "资 · 顶栏两态", widthDp = 360, heightDp = 120, showBackground = true)
+@Composable
+private fun AssetsTopBarStatesPreview() {
+    YunayuTheme(darkTheme = false) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            AssetsTopBar(
+                activeTab = AssetsTab.ACCOUNTS,
+                addIsVolt = true,
+                onSelectTab = {},
+                onAddClick = {},
+            )
+            AssetsTopBar(
+                activeTab = AssetsTab.SUBSCRIPTIONS,
+                addIsVolt = false,
+                onSelectTab = {},
+                onAddClick = {},
             )
         }
     }

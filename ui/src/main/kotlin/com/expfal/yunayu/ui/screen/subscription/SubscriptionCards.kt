@@ -1,38 +1,53 @@
 package com.expfal.yunayu.ui.screen.subscription
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.expfal.yunayu.domain.model.SUBSCRIPTION_DUE_WINDOW_DAYS
 import com.expfal.yunayu.domain.model.Subscription
 import com.expfal.yunayu.domain.model.Tag
 import com.expfal.yunayu.domain.model.displayLabel
 import com.expfal.yunayu.domain.model.monthlyAmortizedCents
-import com.expfal.yunayu.ui.component.CategoryBadge
+import com.expfal.yunayu.ui.component.SwissAssetMasthead
+import com.expfal.yunayu.ui.component.drawSwissLeftAnchor
+import com.expfal.yunayu.ui.component.formatSignedYuan
 import com.expfal.yunayu.ui.theme.YunayuTheme
 import com.expfal.yunayu.ui.util.formatCents
 import com.expfal.yunayu.ui.util.formatDate
@@ -42,308 +57,520 @@ internal fun SubscriptionSummaryCard(
     totalMonthlyCents: Long,
     activeCount: Int,
     dueCount: Int,
-    onPostAllDue: () -> Unit,
+    bottomDividerColor: Color,
+) {
+    val yearlyCents = totalMonthlyCents * 12
+    val statusText = when {
+        dueCount > 0 -> "$dueCount 项待记"
+        activeCount > 0 -> "无待记"
+        else -> "暂无生效"
+    }
+
+    SwissAssetMasthead(
+        eyebrow = "月均摊",
+        heroText = formatSignedYuan(totalMonthlyCents),
+        subText = "折合年费 ${formatSignedYuan(yearlyCents)}",
+        rightEyebrow = "生效",
+        rightPrimary = "$activeCount 项",
+        rightSecondary = statusText,
+        rightSecondaryAlert = dueCount > 0,
+        bottomDividerColor = bottomDividerColor,
+    )
+}
+
+/** 到期动作带（仅 `dueCount > 0` 渲染）：全屏唯一 `volt` 主按钮「一键记入 N 项」。 */
+@Composable
+internal fun SubscriptionDueActionBand(
+    dueCount: Int,
     busy: Boolean,
+    onPostAllDue: () -> Unit,
+    bottomDividerColor: Color,
 ) {
     val tokens = YunayuTheme.tokens
-    val anchorWidth = tokens.dimens.borderAnchor
-    val anchorColor = if (dueCount > 0) tokens.colors.alertBlockFill else tokens.colors.inkPrimary
-    val yearlyCents = totalMonthlyCents * 12
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer()
+    val isLargeFont = density.fontScale > 1.3f
 
-    Surface(
-        shape = tokens.shapes.sharp,
-        color = tokens.colors.paperPure,
-        border = BorderStroke(tokens.dimens.borderCard, tokens.colors.cardBorder),
-        modifier = Modifier
-            .fillMaxWidth()
-            .drawWithContent {
-                drawContent()
-                val px = anchorWidth.toPx()
-                drawLine(
-                    color = anchorColor,
-                    start = Offset(px / 2f, 0f),
-                    end = Offset(px / 2f, size.height),
-                    strokeWidth = px,
-                )
-            },
-    ) {
-        Column(modifier = Modifier.padding(start = 18.dp, end = 16.dp, top = 16.dp, bottom = 16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "月均摊",
-                    style = tokens.typography.metaStrong,
-                    color = tokens.colors.inkSecondary,
-                )
-                Surface(
-                    shape = tokens.shapes.sharp,
-                    color = if (dueCount > 0) tokens.colors.alertBlockFill else tokens.colors.surfaceMuted,
-                    border = if (dueCount > 0) {
-                        null
-                    } else {
-                        BorderStroke(tokens.dimens.borderCard, tokens.colors.cardBorder)
-                    },
+    val labelText = "$dueCount 项待记扣费"
+    val buttonText = "一键记入 $dueCount 项"
+    val labelStyle = tokens.typography.bodyStrong.copy(fontFeatureSettings = "tnum")
+    val buttonStyle = tokens.typography.bodyStrong.copy(
+        fontWeight = FontWeight.Black,
+        fontFeatureSettings = "tnum",
+    )
+
+    val labelPx = remember(labelText, density, labelStyle) {
+        textMeasurer.measure(text = labelText, style = labelStyle).size.width
+    }
+    val buttonTextPx = remember(buttonText, density, buttonStyle) {
+        textMeasurer.measure(text = buttonText, style = buttonStyle).size.width
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .background(tokens.colors.paperPure)
+                .drawSwissLeftAnchor(tokens.colors.inkPrimary, tokens.dimens.borderAnchor)
+                .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            val horizontalAllowancePx = with(density) { (maxWidth - 40.dp).coerceAtLeast(0.dp).toPx() }
+            val stackVertically = isLargeFont || (labelPx + buttonTextPx > horizontalAllowancePx)
+
+            if (!stackVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = when {
-                            dueCount > 0 -> "$dueCount 项待记"
-                            activeCount > 0 -> "$activeCount 项生效"
-                            else -> "暂无生效"
-                        },
-                        style = tokens.typography.metaStrong,
-                        color = if (dueCount > 0) Color.White else tokens.colors.inkSecondary,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        text = labelText,
+                        style = labelStyle,
+                        color = tokens.colors.inkPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    PostAllDueVoltButton(
+                        text = buttonText,
+                        busy = busy,
+                        onClick = onPostAllDue,
                     )
                 }
-            }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "¥ ${formatCents(totalMonthlyCents)}",
-                style = tokens.typography.displayStat,
-                color = tokens.colors.inkPrimary,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "折合年费 ¥ ${formatCents(yearlyCents)}",
-                style = tokens.typography.metaMono,
-                color = tokens.colors.inkMuted,
-            )
-            if (dueCount > 0) {
-                Spacer(Modifier.height(14.dp))
-                val ctaEnabled = !busy
-                Surface(
-                    onClick = onPostAllDue,
-                    enabled = ctaEnabled,
-                    shape = tokens.shapes.sharp,
-                    color = if (ctaEnabled) tokens.colors.volt else tokens.colors.surfaceMuted,
-                    border = BorderStroke(
-                        width = if (ctaEnabled) tokens.dimens.borderFocus else tokens.dimens.borderCard,
-                        color = if (ctaEnabled) tokens.colors.voltStroke else tokens.colors.cardBorder,
-                    ),
-                    modifier = Modifier.fillMaxWidth().height(46.dp),
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "一键记入到期订阅（$dueCount）",
-                            style = tokens.typography.bodyStrong.copy(fontWeight = FontWeight.Black),
-                            color = if (ctaEnabled) tokens.colors.voltStroke else tokens.colors.inkMuted,
-                            maxLines = 1,
-                            softWrap = false,
+                    Text(
+                        text = labelText,
+                        style = labelStyle,
+                        color = tokens.colors.inkPrimary,
+                    )
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.CenterEnd,
+                    ) {
+                        PostAllDueVoltButton(
+                            text = buttonText,
+                            busy = busy,
+                            onClick = onPostAllDue,
                         )
                     }
                 }
             }
         }
+        HorizontalDivider(
+            thickness = tokens.dimens.borderCard,
+            color = bottomDividerColor,
+        )
     }
 }
 
 @Composable
+private fun PostAllDueVoltButton(
+    text: String,
+    busy: Boolean,
+    onClick: () -> Unit,
+) {
+    val tokens = YunayuTheme.tokens
+    val enabled = !busy
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = tokens.shapes.sharp,
+        color = if (enabled) tokens.colors.volt else tokens.colors.surfaceMuted,
+        border = BorderStroke(
+            width = if (enabled) tokens.dimens.borderFocus else tokens.dimens.borderCard,
+            color = if (enabled) tokens.colors.voltStroke else tokens.colors.cardBorder,
+        ),
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .semantics { role = Role.Button },
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = text,
+                style = tokens.typography.bodyStrong.copy(
+                    fontWeight = FontWeight.Black,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = if (enabled) tokens.colors.voltStroke else tokens.colors.inkMuted,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 internal fun SubscriptionRow(
+    index: Int,
     subscription: Subscription,
     tagName: String?,
+    amountColumnWidth: Dp,
     onEdit: () -> Unit,
-    onDelete: () -> Unit,
     onPostCharge: () -> Unit,
     busy: Boolean,
 ) {
     val tokens = YunayuTheme.tokens
-    val anchorWidth = tokens.dimens.borderAnchor
-    val alertColor = tokens.colors.alertBlockFill
+    val density = LocalDensity.current
+    val isLargeFont = density.fontScale > 1.3f
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+
     val dueWithinWindow = subscription.isActive && subscription.isDueWithin(SUBSCRIPTION_DUE_WINDOW_DAYS)
     val overdue = subscription.isActive && subscription.isOverdue()
+    val daysUntil = subscription.daysUntilDue()
     val dueLabel = when {
         !subscription.isActive -> null
         overdue -> "已到期"
-        subscription.daysUntilDue() == 0L -> "今天扣费"
-        subscription.daysUntilDue() > 0L -> "${subscription.daysUntilDue()} 天后"
+        !dueWithinWindow -> null
+        daysUntil == 0L -> "今天扣费"
+        daysUntil > 0L -> "$daysUntil 天后"
         else -> null
     }
-    val cardBg = if (subscription.isActive) tokens.colors.paperPure else tokens.colors.surfaceMuted
-    val titleColor = if (subscription.isActive) tokens.colors.inkPrimary else tokens.colors.inkSecondary
 
-    Surface(
-        shape = tokens.shapes.sharp,
-        color = cardBg,
-        border = BorderStroke(tokens.dimens.borderCard, tokens.colors.cardBorder),
-        modifier = Modifier
-            .fillMaxWidth()
-            .drawWithContent {
-                drawContent()
-                if (overdue) {
-                    val px = anchorWidth.toPx()
-                    drawLine(
-                        color = alertColor,
-                        start = Offset(px / 2f, 0f),
-                        end = Offset(px / 2f, size.height),
-                        strokeWidth = px,
-                    )
-                }
-            },
-    ) {
-        Column {
-            Column(modifier = Modifier.padding(start = if (overdue) 18.dp else 14.dp, end = 14.dp, top = 14.dp, bottom = 12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CategoryBadge(
-                        tagName = tagName ?: "软件订阅",
-                        isIncome = false,
-                        size = 34.dp,
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = subscription.name,
-                                style = tokens.typography.bodyStrong,
-                                color = titleColor,
-                            )
-                            if (!subscription.isActive) {
-                                Surface(
-                                    shape = tokens.shapes.sharp,
-                                    color = tokens.colors.paperPure,
-                                    border = BorderStroke(tokens.dimens.borderCard, tokens.colors.cardBorder),
-                                ) {
-                                    Text(
-                                        text = "已暂停",
-                                        style = tokens.typography.metaMono,
-                                        color = tokens.colors.inkMuted,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "¥${formatCents(subscription.amountCents)} / ${subscription.billingCycle.displayLabel()} · ${tagName ?: "软件订阅"}",
-                            style = tokens.typography.metaMono,
-                            color = tokens.colors.inkSecondary,
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            text = "月均",
-                            style = tokens.typography.metaMono,
-                            color = tokens.colors.inkMuted,
-                        )
-                        Text(
-                            text = "¥${formatCents(subscription.monthlyAmortizedCents)}",
-                            style = tokens.typography.amountInline,
-                            color = titleColor,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "下期扣费 ${formatDate(subscription.nextChargeDueAt())}",
-                        style = tokens.typography.metaMono,
-                        color = tokens.colors.inkSecondary,
-                    )
-                    if (dueLabel != null) {
-                        val badgeBg = when {
-                            overdue -> tokens.colors.alertBlockFill
-                            dueWithinWindow -> tokens.colors.volt
-                            else -> tokens.colors.surfaceMuted
-                        }
-                        val badgeFg = when {
-                            overdue -> Color.White
-                            dueWithinWindow -> tokens.colors.voltStroke
-                            else -> tokens.colors.inkSecondary
-                        }
-                        val badgeBorder = when {
-                            overdue -> null
-                            dueWithinWindow -> BorderStroke(tokens.dimens.borderStructural, tokens.colors.voltStroke)
-                            else -> BorderStroke(tokens.dimens.borderCard, tokens.colors.cardBorder)
-                        }
-                        Surface(
-                            shape = tokens.shapes.sharp,
-                            color = badgeBg,
-                            border = badgeBorder,
-                        ) {
-                            Text(
-                                text = dueLabel,
-                                style = tokens.typography.metaStrong,
-                                color = badgeFg,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
-                }
-                subscription.note?.let { note ->
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = note,
-                        style = tokens.typography.metaMono,
-                        color = tokens.colors.inkMuted,
-                    )
-                }
+    val anchorColor = when {
+        overdue -> tokens.colors.alertBlockFill
+        dueWithinWindow -> tokens.colors.inkPrimary
+        else -> null
+    }
+    val rowBg = when {
+        !subscription.isActive -> tokens.colors.surfaceMuted
+        isPressed -> tokens.colors.surfaceMuted
+        else -> tokens.colors.paperPure
+    }
+    val titleColor = if (subscription.isActive) tokens.colors.inkPrimary else tokens.colors.inkSecondary
+    val indexLabel = (index + 1).toString().padStart(2, '0')
+    val monthlyAmountText = "¥${formatCents(subscription.monthlyAmortizedCents)}"
+    val cycleAndTagText =
+        "¥${formatCents(subscription.amountCents)} / ${subscription.billingCycle.displayLabel()} · ${tagName ?: "软件订阅"}"
+
+    val baseModifier = Modifier
+        .fillMaxWidth()
+        .heightIn(min = 72.dp)
+        .background(rowBg)
+        .let { mod ->
+            if (anchorColor != null) {
+                mod.drawSwissLeftAnchor(anchorColor, tokens.dimens.borderAnchor)
+            } else {
+                mod
             }
-            HorizontalDivider(color = tokens.colors.dividerSubtle)
+        }
+        .semantics {
+            role = Role.Button
+            contentDescription = "编辑订阅 ${subscription.name}"
+        }
+        .clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            onClick = onEdit,
+        )
+        .padding(start = 14.dp, end = 12.dp, top = 10.dp, bottom = 10.dp)
+
+    Column(modifier = baseModifier) {
+        if (!isLargeFont) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = if (overdue) 18.dp else 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "起始 ${formatDate(subscription.billingStartAt)}",
+                    text = indexLabel,
                     style = tokens.typography.metaMono,
                     color = tokens.colors.inkMuted,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.width(24.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = subscription.name,
+                    style = tokens.typography.bodyStrong,
+                    color = titleColor,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (dueWithinWindow) {
-                    Surface(
-                        onClick = onPostCharge,
-                        enabled = !busy,
-                        shape = tokens.shapes.sharp,
-                        color = tokens.colors.inkPrimary,
-                        modifier = Modifier.padding(end = 4.dp),
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = monthlyAmountText,
+                    style = tokens.typography.amountInline,
+                    color = titleColor,
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.widthIn(min = amountColumnWidth),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "›",
+                    style = tokens.typography.bodyStrong,
+                    color = tokens.colors.inkMuted,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.width(16.dp),
+                )
+            }
+            Spacer(Modifier.height(3.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 32.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = cycleAndTagText,
+                    style = tokens.typography.metaMono,
+                    color = tokens.colors.inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (!subscription.isActive) {
+                    PausedStatusBadge()
+                }
+            }
+            if (subscription.isActive) {
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 36.dp)
+                        .padding(start = 32.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "记一笔",
-                            style = tokens.typography.metaStrong,
-                            color = tokens.colors.inkOnDark,
+                            text = "下期 ${formatDate(subscription.nextChargeDueAt())}",
+                            style = tokens.typography.metaMono,
+                            color = tokens.colors.inkSecondary,
                             maxLines = 1,
                             softWrap = false,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                        if (dueLabel != null) {
+                            SubscriptionDueBadge(
+                                label = dueLabel,
+                                overdue = overdue,
+                            )
+                        }
+                    }
+                    if (dueWithinWindow) {
+                        Spacer(Modifier.width(8.dp))
+                        PostSingleChargeButton(
+                            busy = busy,
+                            onClick = onPostCharge,
                         )
                     }
                 }
-                IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        imageVector = Icons.Default.Edit,
-                        contentDescription = "编辑",
-                        tint = tokens.colors.inkSecondary,
-                        modifier = Modifier.size(18.dp),
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = indexLabel,
+                    style = tokens.typography.metaMono,
+                    color = tokens.colors.inkMuted,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.width(24.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = subscription.name,
+                    style = tokens.typography.bodyStrong,
+                    color = titleColor,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "›",
+                    style = tokens.typography.bodyStrong,
+                    color = tokens.colors.inkMuted,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.width(16.dp),
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 32.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = cycleAndTagText,
+                        style = tokens.typography.metaMono,
+                        color = tokens.colors.inkSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    if (!subscription.isActive) {
+                        PausedStatusBadge()
+                    }
                 }
-                IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        imageVector = Icons.Default.Delete,
-                        contentDescription = "删除",
-                        tint = tokens.colors.alertInk,
-                        modifier = Modifier.size(18.dp),
+                Text(
+                    text = monthlyAmountText,
+                    style = tokens.typography.amountInline,
+                    color = titleColor,
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            if (subscription.isActive) {
+                Spacer(Modifier.height(4.dp))
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 32.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "下期 ${formatDate(subscription.nextChargeDueAt())}",
+                        style = tokens.typography.metaMono,
+                        color = tokens.colors.inkSecondary,
+                        maxLines = 1,
+                        softWrap = false,
                     )
+                    if (dueLabel != null) {
+                        SubscriptionDueBadge(
+                            label = dueLabel,
+                            overdue = overdue,
+                        )
+                    }
                 }
+                if (dueWithinWindow) {
+                    Spacer(Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 32.dp),
+                        contentAlignment = Alignment.CenterEnd,
+                    ) {
+                        PostSingleChargeButton(
+                            busy = busy,
+                            onClick = onPostCharge,
+                        )
+                    }
+                }
+            }
+        }
+
+        subscription.note?.takeIf { it.isNotBlank() }?.let { note ->
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = note,
+                style = tokens.typography.metaMono,
+                color = tokens.colors.inkMuted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 32.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PausedStatusBadge() {
+    val tokens = YunayuTheme.tokens
+    Surface(
+        shape = tokens.shapes.sharp,
+        color = tokens.colors.paperPure,
+        border = BorderStroke(tokens.dimens.borderCard, tokens.colors.cardBorder),
+    ) {
+        Text(
+            text = "已暂停",
+            style = tokens.typography.metaMono,
+            color = tokens.colors.inkMuted,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@Composable
+private fun SubscriptionDueBadge(
+    label: String,
+    overdue: Boolean,
+) {
+    val tokens = YunayuTheme.tokens
+    val badgeBg = if (overdue) tokens.colors.alertBadgeBg else tokens.colors.surfaceMuted
+    val badgeFg = if (overdue) tokens.colors.alertBadgeFg else tokens.colors.inkPrimary
+    val badgeBorder = if (overdue) null else BorderStroke(tokens.dimens.borderStructural, tokens.colors.inkPrimary)
+
+    Surface(
+        shape = tokens.shapes.sharp,
+        color = badgeBg,
+        border = badgeBorder,
+    ) {
+        Text(
+            text = label,
+            style = tokens.typography.metaStrong.copy(fontFeatureSettings = "tnum"),
+            color = badgeFg,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@Composable
+private fun PostSingleChargeButton(
+    busy: Boolean,
+    onClick: () -> Unit,
+) {
+    val tokens = YunayuTheme.tokens
+    val enabled = !busy
+    // 视觉高度 ≥ 36dp，外层热区扩展到 ≥ 48dp 并独立消费点击事件
+    Box(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .clip(tokens.shapes.sharp)
+            .semantics { role = Role.Button }
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = tokens.shapes.sharp,
+            color = if (enabled) tokens.colors.paperPure else tokens.colors.surfaceMuted,
+            border = BorderStroke(
+                width = tokens.dimens.borderStructural,
+                color = if (enabled) tokens.colors.inkPrimary else tokens.colors.cardBorder,
+            ),
+            modifier = Modifier.heightIn(min = 36.dp),
+        ) {
+            Box(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "记一笔",
+                    style = tokens.typography.metaStrong,
+                    color = if (enabled) tokens.colors.inkPrimary else tokens.colors.inkMuted,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         }
     }

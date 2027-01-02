@@ -387,6 +387,125 @@ class AccountManageViewModelTest {
         assertFalse(vm.uiState.value.busy)
     }
 
+    @Test
+    fun `observeBalances emission updates balances and marks balancesReady`() = runTest {
+        val repo = FakeAccountRepository().apply {
+            observedBalances = flowOf(
+                listOf(AccountBalance(accountId = 1L, accountName = "微信", balanceCents = 11_800L)),
+            )
+        }
+        val vm = viewModel(repo)
+        runCurrent()
+
+        val state = vm.uiState.value
+        assertTrue(state.balancesReady)
+        assertFalse(state.balancesFailed)
+        assertEquals(
+            listOf(AccountBalance(accountId = 1L, accountName = "微信", balanceCents = 11_800L)),
+            state.balances,
+        )
+    }
+
+    @Test
+    fun `observeBalances preserves unspecified null accountId group verbatim`() = runTest {
+        val unspecified = AccountBalance(accountId = null, accountName = null, balanceCents = -3_500L)
+        val repo = FakeAccountRepository().apply {
+            observedBalances = flowOf(
+                listOf(
+                    AccountBalance(accountId = 1L, accountName = "微信", balanceCents = 10_000L),
+                    unspecified,
+                ),
+            )
+        }
+        val vm = viewModel(repo)
+        runCurrent()
+
+        assertTrue(vm.uiState.value.balancesReady)
+        assertEquals(unspecified, vm.uiState.value.balances.firstOrNull { it.accountId == null })
+    }
+
+    @Test
+    fun `observeBalances failure sets balancesFailed without setting loadFailed or dropping accounts`() = runTest {
+        val rows = listOf(AccountWithTransactionCount(account(1, "微信"), 3))
+        val repo = FakeAccountRepository().apply {
+            observedRows = flowOf(rows)
+            observedBalances = flow { error("balance query failed") }
+        }
+        val vm = viewModel(repo)
+        runCurrent()
+
+        val state = vm.uiState.value
+        assertTrue(state.balancesReady)
+        assertTrue(state.balancesFailed)
+        assertFalse(state.loadFailed)
+        assertEquals(rows, state.accounts)
+    }
+
+    @Test
+    fun `observeAccounts failure preserves already emitted balances`() = runTest {
+        val balance = AccountBalance(accountId = 1L, accountName = "微信", balanceCents = 12_000L)
+        val repo = FakeAccountRepository().apply {
+            observedRows = flow { error("accounts query failed") }
+            observedBalances = flowOf(listOf(balance))
+        }
+        val vm = viewModel(repo)
+        runCurrent()
+
+        val state = vm.uiState.value
+        assertTrue(state.loadFailed)
+        assertTrue(state.balancesReady)
+        assertFalse(state.balancesFailed)
+        assertEquals(listOf(balance), state.balances)
+    }
+
+    @Test
+    fun `retry after balancesFailed resubscribes once and clears balancesFailed on recovery`() = runTest {
+        val repo = FakeAccountRepository().apply {
+            observedBalances = flow { error("balance down") }
+        }
+        val vm = viewModel(repo)
+        runCurrent()
+        assertTrue(vm.uiState.value.balancesFailed)
+        assertEquals(1, repo.observeBalanceCalls)
+
+        val recovered = MutableSharedFlow<List<AccountBalance>>()
+        repo.observedBalances = recovered
+        vm.retry()
+        vm.retry()
+        runCurrent()
+
+        assertFalse(vm.uiState.value.balancesFailed)
+        assertFalse(vm.uiState.value.balancesReady)
+        assertEquals(2, repo.observeBalanceCalls)
+        assertEquals(1, repo.observeCalls)
+        assertEquals(1, recovered.subscriptionCount.value)
+
+        val updated = listOf(AccountBalance(accountId = 1L, accountName = "微信", balanceCents = 5_000L))
+        recovered.emit(updated)
+        runCurrent()
+
+        assertTrue(vm.uiState.value.balancesReady)
+        assertFalse(vm.uiState.value.balancesFailed)
+        assertEquals(updated, vm.uiState.value.balances)
+    }
+
+    @Test
+    fun `subsequent balances emission updates uiState balances`() = runTest {
+        val balancesFlow = MutableStateFlow(
+            listOf(AccountBalance(accountId = 1L, accountName = "微信", balanceCents = 10_000L)),
+        )
+        val repo = FakeAccountRepository().apply {
+            observedBalances = balancesFlow
+        }
+        val vm = viewModel(repo)
+        runCurrent()
+        assertEquals(10_000L, vm.uiState.value.balances.single().balanceCents)
+
+        balancesFlow.value = listOf(AccountBalance(accountId = 1L, accountName = "微信", balanceCents = 7_500L))
+        runCurrent()
+        assertEquals(7_500L, vm.uiState.value.balances.single().balanceCents)
+    }
+
     private fun viewModel(repo: AccountManagementRepository) = AccountManageViewModel(repo)
 
     private fun account(id: Long, name: String) = Account(id = id, name = name)
@@ -395,7 +514,9 @@ class AccountManageViewModelTest {
     private class FakeAccountRepository : AccountManagementRepository {
 
         var observedRows: Flow<List<AccountWithTransactionCount>> = flowOf(emptyList())
+        var observedBalances: Flow<List<AccountBalance>> = flowOf(emptyList())
         var observeCalls = 0
+        var observeBalanceCalls = 0
 
         var addError: Throwable? = null
         var addBalanceError: Throwable? = null
@@ -423,7 +544,10 @@ class AccountManageViewModelTest {
 
         override suspend fun getAccounts(): List<Account> = error("Expected joined account query")
 
-        override fun observeBalances(): Flow<List<AccountBalance>> = flowOf(emptyList())
+        override fun observeBalances(): Flow<List<AccountBalance>> {
+            observeBalanceCalls++
+            return observedBalances
+        }
 
         override suspend fun addAccount(name: String): Long {
             addGate?.await()

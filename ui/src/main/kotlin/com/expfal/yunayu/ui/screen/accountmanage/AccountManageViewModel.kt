@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.expfal.yunayu.domain.model.Account
+import com.expfal.yunayu.domain.model.AccountBalance
 import com.expfal.yunayu.domain.model.AccountWithTransactionCount
 import com.expfal.yunayu.domain.model.DuplicateAccountNameException
 import com.expfal.yunayu.domain.repository.AccountManagementRepository
@@ -34,6 +35,12 @@ data class AccountManageUiState(
     val loading: Boolean = true,
     val loadFailed: Boolean = false,
     val accounts: List<AccountWithTransactionCount> = emptyList(),
+    /** observeBalances() 最近一次结果；accountId == null 为「未指定账户」分组。 */
+    val balances: List<AccountBalance> = emptyList(),
+    /** 余额观察是否已给出第一次结果（含失败降级）。 */
+    val balancesReady: Boolean = false,
+    /** 余额观察失败；账户列表本身仍可正常展示与编辑。 */
+    val balancesFailed: Boolean = false,
     val busy: Boolean = false,
     val errorMessage: String? = null,
     val editingAccount: Account? = null,
@@ -78,14 +85,25 @@ class AccountManageViewModel @Inject constructor(
 
     init {
         observeAccounts()
+        observeBalances()
     }
 
     /** 仅失败终止后允许重新订阅，连点重试也只启动一次。 */
     fun retry() {
-        val previous = _uiState.getAndUpdate {
-            if (it.loadFailed) it.copy(loading = true, loadFailed = false) else it
+        val previous = _uiState.getAndUpdate { state ->
+            if (!state.loadFailed && !state.balancesFailed) {
+                state
+            } else {
+                state.copy(
+                    loading = if (state.loadFailed) true else state.loading,
+                    loadFailed = false,
+                    balancesReady = if (state.balancesFailed) false else state.balancesReady,
+                    balancesFailed = false,
+                )
+            }
         }
         if (previous.loadFailed) observeAccounts()
+        if (previous.balancesFailed) observeBalances()
     }
 
     private fun observeAccounts() {
@@ -99,6 +117,27 @@ class AccountManageViewModel @Inject constructor(
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to observe accounts", e)
                 _uiState.update { it.copy(loading = false, loadFailed = true) }
+            }
+        }
+    }
+
+    private fun observeBalances() {
+        viewModelScope.launch {
+            try {
+                accountRepository.observeBalances().collect { balances ->
+                    _uiState.update {
+                        it.copy(
+                            balances = balances,
+                            balancesReady = true,
+                            balancesFailed = false,
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to observe account balances", e)
+                _uiState.update { it.copy(balancesReady = true, balancesFailed = true) }
             }
         }
     }
