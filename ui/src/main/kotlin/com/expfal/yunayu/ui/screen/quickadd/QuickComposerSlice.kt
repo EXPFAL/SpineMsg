@@ -6,21 +6,25 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,22 +36,35 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.expfal.yunayu.domain.model.Account
+import com.expfal.yunayu.domain.model.QuickAddTemplate
 import com.expfal.yunayu.ui.component.BubbleKind
 import com.expfal.yunayu.ui.component.LivePreviewBubble
 import com.expfal.yunayu.ui.component.SwissAccountPopoverMenu
+import com.expfal.yunayu.ui.component.SwissFeedbackMessage
+import com.expfal.yunayu.ui.component.SwissFeedbackStrip
 import com.expfal.yunayu.ui.component.SwissKeypad
 import com.expfal.yunayu.ui.component.SwissNavDestination
 import com.expfal.yunayu.ui.component.SwissSpineScaffold
 import com.expfal.yunayu.ui.theme.YunayuTheme
 import com.expfal.yunayu.ui.theme.smartNavBarBottomPadding
+import com.expfal.yunayu.ui.util.SwissHapticTier
+import com.expfal.yunayu.ui.util.performSwissHaptic
 
-/** 切片 2B：「记」无状态 UI 快照（不含算式与模板，仅保留自定义时间）。 */
+/** 切片 2B：「记」顶部反馈条状态快照。 */
+data class QuickComposerFeedback(
+    val text: String,
+    val isError: Boolean = false,
+    val seq: Int = 0,
+)
+
+/** 切片 2B：「记」无状态 UI 快照。 */
 data class QuickComposerUiState(
     val weekCode: String,
     val kind: BubbleKind,
@@ -100,14 +117,35 @@ fun QuickComposerContent(
     onSelectTransferFrom: ((Long) -> Unit)? = null,
     onSelectTransferTo: ((Long) -> Unit)? = null,
     embeddedInSpine: Boolean = false,
+    onOperator: (Char) -> Unit = {},
+    onEvaluate: () -> Unit = {},
+    expressionEnabled: Boolean = false,
+    templates: List<QuickAddTemplate> = emptyList(),
+    appliedTemplateId: Long? = null,
+    templatesVisible: Boolean = false,
+    canSaveTemplate: Boolean = false,
+    onApplyTemplate: (QuickAddTemplate) -> Unit = {},
+    onDeleteTemplateRequest: (QuickAddTemplate) -> Unit = {},
+    onSaveTemplateClick: () -> Unit = {},
+    feedback: QuickComposerFeedback? = null,
+    onDismissFeedback: () -> Unit = {},
 ) {
     val tokens = YunayuTheme.tokens
+    val context = LocalContext.current
     val isTransfer = state.kind == BubbleKind.TRANSFER
     val anchorStroke = tokens.dimens.borderAnchor
     val anchorColor = tokens.colors.inkPrimary
     var showNormalAccountMenu by remember { mutableStateOf(false) }
     var showFromAccountMenu by remember { mutableStateOf(false) }
     var showToAccountMenu by remember { mutableStateOf(false) }
+
+    val expressionUi = remember(state.amountText, expressionEnabled) {
+        if (expressionEnabled) deriveComposerExpressionUi(state.amountText) else null
+    }
+    val bubbleAmountText = expressionUi?.bubbleAmountText ?: state.amountText
+    val isEvaluateMode = expressionUi != null && expressionUi.phase != ComposerExpressionPhase.PLAIN
+    val evaluateEnabled = expressionUi?.phase == ComposerExpressionPhase.PENDING ||
+        expressionUi?.phase == ComposerExpressionPhase.INVALID
 
     val previewTitle = when {
         isTransfer -> "${state.accountLabel} → ${state.transferToAccountLabel}"
@@ -134,6 +172,10 @@ fun QuickComposerContent(
 
     val body: @Composable () -> Unit = {
         Column(modifier = Modifier.fillMaxWidth().fillMaxHeight().background(tokens.colors.canvasStone)) {
+            SwissFeedbackStrip(
+                feedback = feedback?.let { SwissFeedbackMessage(it.text, it.isError, it.seq) },
+                onDismiss = onDismissFeedback,
+            )
             // 顶栏类型分段 + 非转账态单账户切换
             Row(
                 modifier = Modifier
@@ -164,7 +206,12 @@ fun QuickComposerContent(
                             modifier = Modifier
                                 .clip(tokens.shapes.sharp)
                                 .background(if (selected) tokens.colors.inkPrimary else Color.Transparent)
-                                .clickable { onKindSelect(kind) }
+                                .clickable {
+                                    if (state.kind != kind) {
+                                        context.performSwissHaptic(SwissHapticTier.DETENT)
+                                    }
+                                    onKindSelect(kind)
+                                }
                                 .padding(horizontal = 10.dp, vertical = 5.dp),
                         ) {
                             Text(
@@ -228,132 +275,189 @@ fun QuickComposerContent(
             }
             HorizontalDivider(color = tokens.colors.dividerWarm)
 
-            // 中部实时气泡预览舞台（Plan B：备注框紧随气泡下方，天然高于系统软键盘）
-            Column(
+            // 中部实时气泡预览舞台（Plan B：备注框紧随气泡下方，天然高于系统软键盘；紧凑屏可滚动兜底）
+            BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .fillMaxWidth(),
             ) {
-                if (!isTransfer && state.showBackToStream) {
-                    Row(
+                val viewportHeight = maxHeight
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .heightIn(min = viewportHeight)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(bottom = 8.dp),
-                        horizontalArrangement = Arrangement.End,
                     ) {
-                        Text(
-                            text = "返回流",
-                            style = tokens.typography.metaMono.copy(textDecoration = TextDecoration.Underline),
-                            color = tokens.colors.inkSecondary,
-                            modifier = Modifier.clickable(onClick = onBackToStream),
-                        )
-                    }
-                }
+                        if (!isTransfer && state.showBackToStream) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp),
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                Text(
+                                    text = "返回流",
+                                    style = tokens.typography.metaMono.copy(textDecoration = TextDecoration.Underline),
+                                    color = tokens.colors.inkSecondary,
+                                    modifier = Modifier.clickable(onClick = onBackToStream),
+                                )
+                            }
+                        }
 
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = previewAlignment,
-                ) {
-                    LivePreviewBubble(
-                        kind = state.kind,
-                        title = previewTitle,
-                        amountSign = previewSign,
-                        amountText = state.amountText,
-                        footerText = previewFooter,
-                    )
-                }
-
-                Spacer(Modifier.height(12.dp))
-
-                // 备注输入框置于上半区（呼出软键盘时仅覆盖下方键盘，不触发页面抬升与抽搐）
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = tokens.shapes.sharp,
-                    color = tokens.colors.paperPure,
-                    border = BorderStroke(tokens.dimens.borderCard, tokens.colors.cardBorder),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                    ) {
-                        if (state.note.isEmpty()) {
-                            Text(
-                                text = notePlaceholder,
-                                style = tokens.typography.body.copy(fontSize = tokens.typography.metaMono.fontSize),
-                                color = tokens.colors.inkMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = previewAlignment,
+                        ) {
+                            LivePreviewBubble(
+                                kind = state.kind,
+                                title = previewTitle,
+                                amountSign = previewSign,
+                                amountText = bubbleAmountText,
+                                footerText = previewFooter,
                             )
                         }
-                        BasicTextField(
-                            value = state.note,
-                            onValueChange = onNoteChange,
-                            singleLine = true,
-                            textStyle = tokens.typography.body.copy(
-                                color = tokens.colors.inkPrimary,
-                                fontSize = tokens.typography.metaMono.fontSize,
-                            ),
-                            cursorBrush = SolidColor(tokens.colors.inkPrimary),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = { onDismissIme() }),
+
+                        if (expressionUi != null) {
+                            val exprScrollState = rememberScrollState()
+                            LaunchedEffect(expressionUi.lineText, exprScrollState.maxValue) {
+                                if (expressionUi.lineText.isNotEmpty()) {
+                                    exprScrollState.scrollTo(exprScrollState.maxValue)
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 20.dp),
+                                contentAlignment = previewAlignment,
+                            ) {
+                                if (expressionUi.lineText.isNotEmpty()) {
+                                    Text(
+                                        text = expressionUi.lineText,
+                                        style = tokens.typography.metaMono,
+                                        color = if (expressionUi.isError) {
+                                            tokens.colors.alertInk
+                                        } else {
+                                            tokens.colors.inkSecondary
+                                        },
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.horizontalScroll(exprScrollState),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                        } else {
+                            Spacer(Modifier.height(12.dp))
+                        }
+
+                        // 备注输入框置于上半区（呼出软键盘时仅覆盖下方键盘，不触发页面抬升与抽搐）
+                        Surface(
                             modifier = Modifier.fillMaxWidth(),
-                        )
+                            shape = tokens.shapes.sharp,
+                            color = tokens.colors.paperPure,
+                            border = BorderStroke(tokens.dimens.borderCard, tokens.colors.cardBorder),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                            ) {
+                                if (state.note.isEmpty()) {
+                                    Text(
+                                        text = notePlaceholder,
+                                        style = tokens.typography.body.copy(fontSize = tokens.typography.metaMono.fontSize),
+                                        color = tokens.colors.inkMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = state.note,
+                                    onValueChange = onNoteChange,
+                                    singleLine = true,
+                                    textStyle = tokens.typography.body.copy(
+                                        color = tokens.colors.inkPrimary,
+                                        fontSize = tokens.typography.metaMono.fontSize,
+                                    ),
+                                    cursorBrush = SolidColor(tokens.colors.inkPrimary),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                    keyboardActions = KeyboardActions(onDone = { onDismissIme() }),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
                     }
-                }
 
-                Spacer(Modifier.weight(1f))
-
-                // 扁平白底 + 4dp 墨黑左锚边（drawWithContent 确保不被 Surface 底色覆盖）
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .drawWithContent {
-                            drawContent()
-                            val px = anchorStroke.toPx()
-                            drawLine(
-                                color = anchorColor,
-                                start = Offset(px / 2f, 0f),
-                                end = Offset(px / 2f, size.height),
-                                strokeWidth = px,
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // 扁平白底 + 4dp 墨黑左锚边（drawWithContent 确保不被 Surface 底色覆盖）
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .drawWithContent {
+                                    drawContent()
+                                    val px = anchorStroke.toPx()
+                                    drawLine(
+                                        color = anchorColor,
+                                        start = Offset(px / 2f, 0f),
+                                        end = Offset(px / 2f, size.height),
+                                        strokeWidth = px,
+                                    )
+                                },
+                            shape = tokens.shapes.sharp,
+                            color = tokens.colors.paperPure,
+                            border = BorderStroke(tokens.dimens.borderCard, tokens.colors.cardBorder),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 14.dp, top = 9.dp, end = 12.dp, bottom = 9.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = impactLabel,
+                                    style = tokens.typography.metaStrong.copy(fontWeight = FontWeight.SemiBold),
+                                    color = tokens.colors.inkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = state.remainingAfterText,
+                                    style = tokens.typography.amountInline,
+                                    color = tokens.colors.inkPrimary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                        if (!transferError.isNullOrBlank()) {
+                            Text(
+                                text = transferError,
+                                style = tokens.typography.metaStrong,
+                                color = tokens.colors.alertInk,
+                                modifier = Modifier.padding(top = 6.dp),
                             )
-                        },
-                    shape = tokens.shapes.sharp,
-                    color = tokens.colors.paperPure,
-                    border = BorderStroke(tokens.dimens.borderCard, tokens.colors.cardBorder),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, top = 9.dp, end = 12.dp, bottom = 9.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = impactLabel,
-                            style = tokens.typography.metaStrong.copy(fontWeight = FontWeight.SemiBold),
-                            color = tokens.colors.inkSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = state.remainingAfterText,
-                            style = tokens.typography.amountInline,
-                            color = tokens.colors.inkPrimary,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
+                        }
+                        if (!isTransfer && templatesVisible) {
+                            Spacer(Modifier.height(8.dp))
+                            ComposerTemplateStrip(
+                                templates = templates,
+                                appliedTemplateId = appliedTemplateId,
+                                canSaveTemplate = canSaveTemplate,
+                                onApplyTemplate = onApplyTemplate,
+                                onDeleteRequest = onDeleteTemplateRequest,
+                                onSaveTemplateClick = onSaveTemplateClick,
+                            )
+                        }
                     }
-                }
-                if (!transferError.isNullOrBlank()) {
-                    Text(
-                        text = transferError,
-                        style = tokens.typography.metaStrong,
-                        color = tokens.colors.alertInk,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
                 }
             }
 
@@ -453,7 +557,10 @@ fun QuickComposerContent(
                                 modifier = Modifier
                                     .clip(tokens.shapes.sharp)
                                     .background(if (selected) tokens.colors.inkPrimary else tokens.colors.surfaceMuted)
-                                    .clickable { onCategorySelect(category) }
+                                    .clickable {
+                                        context.performSwissHaptic(SwissHapticTier.KEY_TAP)
+                                        onCategorySelect(category)
+                                    }
                                     .padding(horizontal = 12.dp, vertical = 7.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -472,7 +579,7 @@ fun QuickComposerContent(
                 }
             }
 
-            // 浅色 4×4 瑞士建筑网格键盘（常驻挂载，软键盘仅平滑覆盖其上）
+            // 浅色瑞士建筑网格键盘（常驻挂载，软键盘仅平滑覆盖其上）
             HorizontalDivider(color = tokens.colors.gridLine)
             Box(
                 modifier = Modifier
@@ -486,15 +593,54 @@ fun QuickComposerContent(
                     ),
             ) {
                 SwissKeypad(
-                    onDigit = onDigit,
-                    onDelete = onDelete,
-                    onClear = onClear,
-                    onSave = onSave,
+                    onDigit = { digit ->
+                        if (!saving) {
+                            context.performSwissHaptic(SwissHapticTier.KEY_TAP)
+                        }
+                        onDigit(digit)
+                    },
+                    onDelete = {
+                        if (!saving) {
+                            context.performSwissHaptic(SwissHapticTier.KEY_TAP)
+                        }
+                        onDelete()
+                    },
+                    onClear = {
+                        context.performSwissHaptic(SwissHapticTier.KEY_TAP)
+                        onClear()
+                    },
+                    onSave = {
+                        context.performSwissHaptic(SwissHapticTier.KEY_TAP)
+                        onSave()
+                    },
                     timeLabel = state.timeLabel,
                     isCustomTime = state.isCustomTime,
-                    onTimeClick = onTimeClick,
+                    onTimeClick = {
+                        context.performSwissHaptic(SwissHapticTier.KEY_TAP)
+                        onTimeClick()
+                    },
                     saveEnabled = saveEnabled,
                     saving = saving,
+                    onOperator = if (expressionEnabled) {
+                        { op ->
+                            if (!saving) {
+                                context.performSwissHaptic(SwissHapticTier.KEY_TAP)
+                            }
+                            onOperator(op)
+                        }
+                    } else {
+                        null
+                    },
+                    evaluateMode = isEvaluateMode,
+                    onEvaluate = {
+                        when (expressionUi?.phase) {
+                            ComposerExpressionPhase.PENDING -> context.performSwissHaptic(SwissHapticTier.DETENT)
+                            ComposerExpressionPhase.INVALID -> context.performSwissHaptic(SwissHapticTier.WARNING)
+                            else -> Unit
+                        }
+                        onEvaluate()
+                    },
+                    evaluateEnabled = evaluateEnabled,
                 )
             }
         }

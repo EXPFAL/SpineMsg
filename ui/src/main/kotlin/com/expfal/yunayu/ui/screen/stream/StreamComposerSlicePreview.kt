@@ -2,8 +2,11 @@ package com.expfal.yunayu.ui.screen.stream
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
+import com.expfal.yunayu.domain.model.QuickAddTemplate
+import com.expfal.yunayu.domain.model.TransactionType
 import com.expfal.yunayu.ui.component.BubbleKind
 import com.expfal.yunayu.ui.screen.quickadd.QuickComposerContent
+import com.expfal.yunayu.ui.screen.quickadd.QuickComposerFeedback
 import com.expfal.yunayu.ui.screen.quickadd.QuickComposerUiState
 import com.expfal.yunayu.ui.theme.YunayuTheme
 
@@ -160,6 +163,45 @@ fun ComposerExpensePreview() {
     }
 }
 
+private val SampleTemplates = listOf(
+    QuickAddTemplate(
+        id = 1L,
+        name = "早餐豆浆油条",
+        amountCents = 700L,
+        type = TransactionType.EXPENSE,
+        tagId = 1L,
+        accountId = 1L,
+        note = "早餐",
+    ),
+    QuickAddTemplate(
+        id = 2L,
+        name = "地铁通勤",
+        amountCents = 400L,
+        type = TransactionType.EXPENSE,
+        tagId = 2L,
+        accountId = 1L,
+        note = "地铁",
+    ),
+    QuickAddTemplate(
+        id = 3L,
+        name = "周末兼职补贴长标题名称",
+        amountCents = 1_234_500L,
+        type = TransactionType.INCOME,
+        tagId = 3L,
+        accountId = 2L,
+        note = "兼职",
+    ),
+    QuickAddTemplate(
+        id = 4L,
+        name = "午饭",
+        amountCents = 1_850L,
+        type = TransactionType.EXPENSE,
+        tagId = 1L,
+        accountId = 1L,
+        note = "午饭",
+    ),
+)
+
 @Preview(widthDp = 372, heightDp = 760, showBackground = true)
 @Composable
 fun ComposerTransferPreview() {
@@ -177,6 +219,236 @@ fun ComposerTransferPreview() {
             onClear = {},
             onTimeClick = {},
             onSave = {},
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 760, showBackground = true)
+@Composable
+fun ComposerExpressionPendingPreview() {
+    YunayuTheme(darkTheme = false) {
+        QuickComposerContent(
+            state = sampleComposerExpenseState().copy(amountText = "12+8"),
+            onNavSelect = {},
+            onKindSelect = {},
+            onAccountClick = {},
+            onBackToStream = {},
+            onCategorySelect = {},
+            onNoteChange = {},
+            onDigit = {},
+            onDelete = {},
+            onClear = {},
+            onTimeClick = {},
+            onSave = {},
+            expressionEnabled = true,
+            templatesVisible = true,
+            templates = SampleTemplates,
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 760, showBackground = true)
+@Composable
+fun ComposerTrailingOperatorPreview() {
+    YunayuTheme(darkTheme = false) {
+        QuickComposerContent(
+            state = sampleComposerExpenseState().copy(amountText = "12+"),
+            onNavSelect = {},
+            onKindSelect = {},
+            onAccountClick = {},
+            onBackToStream = {},
+            onCategorySelect = {},
+            onNoteChange = {},
+            onDigit = {},
+            onDelete = {},
+            onClear = {},
+            onTimeClick = {},
+            onSave = {},
+            saveEnabled = false,
+            expressionEnabled = true,
+            templatesVisible = true,
+            templates = SampleTemplates,
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 760, showBackground = true)
+@Composable
+fun ComposerInvalidExpressionPreview() {
+    YunayuTheme(darkTheme = false) {
+        QuickComposerContent(
+            state = sampleComposerExpenseState().copy(amountText = "10÷0"),
+            onNavSelect = {},
+            onKindSelect = {},
+            onAccountClick = {},
+            onBackToStream = {},
+            onCategorySelect = {},
+            onNoteChange = {},
+            onDigit = {},
+            onDelete = {},
+            onClear = {},
+            onTimeClick = {},
+            onSave = {},
+            saveEnabled = false,
+            expressionEnabled = true,
+            templatesVisible = true,
+            templates = SampleTemplates,
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 760, showBackground = true)
+@Composable
+fun ComposerTemplatesPreview() {
+    YunayuTheme(darkTheme = false) {
+        QuickComposerContent(
+            state = sampleComposerExpenseState(),
+            onNavSelect = {},
+            onKindSelect = {},
+            onAccountClick = {},
+            onBackToStream = {},
+            onCategorySelect = {},
+            onNoteChange = {},
+            onDigit = {},
+            onDelete = {},
+            onClear = {},
+            onTimeClick = {},
+            onSave = {},
+            expressionEnabled = true,
+            templates = SampleTemplates,
+            appliedTemplateId = 1L,
+            templatesVisible = true,
+            canSaveTemplate = true,
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 760, showBackground = true)
+@Composable
+fun ComposerTemplateEmptyPreview() {
+    YunayuTheme(darkTheme = false) {
+        QuickComposerContent(
+            state = sampleComposerExpenseState(),
+            onNavSelect = {},
+            onKindSelect = {},
+            onAccountClick = {},
+            onBackToStream = {},
+            onCategorySelect = {},
+            onNoteChange = {},
+            onDigit = {},
+            onDelete = {},
+            onClear = {},
+            onTimeClick = {},
+            onSave = {},
+            expressionEnabled = true,
+            templates = emptyList(),
+            templatesVisible = true,
+            canSaveTemplate = true,
+        )
+    }
+}
+
+@Preview(widthDp = 372, heightDp = 760, showBackground = true)
+@Composable
+fun ComposerTemplateErrorPreview() {
+    YunayuTheme(darkTheme = false) {
+        QuickComposerContent(
+            state = sampleComposerExpenseState(),
+            onNavSelect = {},
+            onKindSelect = {},
+            onAccountClick = {},
+            onBackToStream = {},
+            onCategorySelect = {},
+            onNoteChange = {},
+            onDigit = {},
+            onDelete = {},
+            onClear = {},
+            onTimeClick = {},
+            onSave = {},
+            expressionEnabled = true,
+            templates = SampleTemplates,
+            templatesVisible = true,
+            canSaveTemplate = true,
+            feedback = QuickComposerFeedback(
+                text = "模板没存上，请重试",
+                isError = true,
+                seq = 1,
+            ),
+        )
+    }
+}
+
+@Preview(widthDp = 360, heightDp = 640, showBackground = true)
+@Composable
+fun ComposerCompactPreview() {
+    YunayuTheme(darkTheme = false) {
+        QuickComposerContent(
+            state = sampleComposerExpenseState(),
+            onNavSelect = {},
+            onKindSelect = {},
+            onAccountClick = {},
+            onBackToStream = {},
+            onCategorySelect = {},
+            onNoteChange = {},
+            onDigit = {},
+            onDelete = {},
+            onClear = {},
+            onTimeClick = {},
+            onSave = {},
+            expressionEnabled = true,
+            templates = SampleTemplates,
+            templatesVisible = true,
+            canSaveTemplate = true,
+        )
+    }
+}
+
+@Preview(widthDp = 412, heightDp = 915, showBackground = true)
+@Composable
+fun ComposerTallPreview() {
+    YunayuTheme(darkTheme = false) {
+        QuickComposerContent(
+            state = sampleComposerExpenseState(),
+            onNavSelect = {},
+            onKindSelect = {},
+            onAccountClick = {},
+            onBackToStream = {},
+            onCategorySelect = {},
+            onNoteChange = {},
+            onDigit = {},
+            onDelete = {},
+            onClear = {},
+            onTimeClick = {},
+            onSave = {},
+            expressionEnabled = true,
+            templates = SampleTemplates,
+            templatesVisible = true,
+            canSaveTemplate = true,
+        )
+    }
+}
+
+@Preview(widthDp = 360, heightDp = 640, fontScale = 1.35f, showBackground = true)
+@Composable
+fun ComposerLargeFontPreview() {
+    YunayuTheme(darkTheme = false) {
+        QuickComposerContent(
+            state = sampleComposerExpenseState().copy(amountText = "12+8"),
+            onNavSelect = {},
+            onKindSelect = {},
+            onAccountClick = {},
+            onBackToStream = {},
+            onCategorySelect = {},
+            onNoteChange = {},
+            onDigit = {},
+            onDelete = {},
+            onClear = {},
+            onTimeClick = {},
+            onSave = {},
+            expressionEnabled = true,
+            templates = SampleTemplates,
+            templatesVisible = true,
+            canSaveTemplate = true,
         )
     }
 }

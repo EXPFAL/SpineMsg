@@ -59,10 +59,15 @@ data class QuickAddUiState(
     /** 选填的发生时间戳（null 表示「此刻」，落库时现取当前时间）。 */
     val occurredAt: Long? = null,
     val templates: List<QuickAddTemplate> = emptyList(),
+    val templateBusy: Boolean = false,
 )
 
-/** 快捷录入对外暴露的一次性事件。 */
-sealed interface QuickAddEvent {
+/**
+ * 快捷录入对外暴露的一次性事件。
+ *
+ * 保持非 `sealed` 接口以兼容未改动的旧页 `QuickAddScreen` 的 `when (event)` 语句。
+ */
+interface QuickAddEvent {
 
     /**
      * 记账成功，提示 UI 展示反馈并关闭页面。
@@ -73,6 +78,21 @@ sealed interface QuickAddEvent {
 
     /** 记账失败，提示 UI 温和反馈「刚才没记上」。 */
     data object SaveFailed : QuickAddEvent
+
+    /** 模板保存成功。 */
+    data class TemplateSaved(val name: String) : QuickAddEvent
+
+    /** 模板保存失败。 */
+    data object TemplateSaveFailed : QuickAddEvent
+
+    /** 模板删除成功。 */
+    data object TemplateDeleted : QuickAddEvent
+
+    /** 模板删除失败。 */
+    data object TemplateDeleteFailed : QuickAddEvent
+
+    /** 模板已回填到表单。 */
+    data class TemplateApplied(val id: Long) : QuickAddEvent
 }
 
 /**
@@ -123,6 +143,7 @@ class QuickAddViewModel @Inject constructor(
                 accounts = it.accounts,
                 selectedAccountId = it.selectedAccountId,
                 templates = it.templates,
+                templateBusy = it.templateBusy,
             )
         }
         accountsJob = viewModelScope.launch { reloadAccounts() }
@@ -283,6 +304,7 @@ class QuickAddViewModel @Inject constructor(
             val accountId = template.accountId?.takeIf { id ->
                 runCatching { accountRepository.getAccounts().any { it.id == id } }.getOrDefault(false)
             }
+            if (_uiState.value.saving) return@launch
             val typeChanged = _uiState.value.transactionType != template.type || _uiState.value.transferMode
             tagChosenByUser = tagId != null
             accountChosenByUser = accountId != null
@@ -304,35 +326,49 @@ class QuickAddViewModel @Inject constructor(
             if (typeChanged) {
                 refreshSuggestedTags()
             }
+            _events.tryEmit(QuickAddEvent.TemplateApplied(template.id))
         }
     }
 
     fun deleteTemplate(id: Long) {
+        if (_uiState.value.templateBusy) return
+        _uiState.update { it.copy(templateBusy = true) }
         viewModelScope.launch {
             runCatching { templateRepository.delete(id) }
+                .onSuccess {
+                    _uiState.update { it.copy(templateBusy = false) }
+                    _events.tryEmit(QuickAddEvent.TemplateDeleted)
+                }
                 .onFailure { throwable ->
-                    if (throwable is CancellationException) throw throwable
+                    if (throwable is CancellationException) {
+                        _uiState.update { it.copy(templateBusy = false) }
+                        throw throwable
+                    }
                     Log.w(TAG, "Failed to delete template", throwable)
+                    _uiState.update { it.copy(templateBusy = false) }
+                    _events.tryEmit(QuickAddEvent.TemplateDeleteFailed)
                 }
         }
     }
 
-    fun saveCurrentAsTemplate() {
+    fun saveCurrentAsTemplate(name: String? = null) {
         val state = _uiState.value
-        if (state.saving || state.transferMode) return
+        if (state.saving || state.transferMode || state.templateBusy) return
         val amountCents = resolvedAmountCents(state.amountText) ?: return
-        val name = state.manualNote.trim().ifEmpty {
-            state.selectedTagId?.let { id ->
-                state.allTagsByRoot.values.flatten().firstOrNull { it.id == id }?.name
-                    ?: state.suggestedTags.firstOrNull { it.id == id }?.name
-            } ?: "常用"
-        }
+        val resolvedName = name?.trim()?.takeIf { it.isNotEmpty() }
+            ?: state.manualNote.trim().ifEmpty {
+                state.selectedTagId?.let { id ->
+                    state.allTagsByRoot.values.flatten().firstOrNull { it.id == id }?.name
+                        ?: state.suggestedTags.firstOrNull { it.id == id }?.name
+                } ?: "常用"
+            }
+        _uiState.update { it.copy(templateBusy = true) }
         viewModelScope.launch {
             runCatching {
                 templateRepository.upsert(
                     QuickAddTemplate(
                         id = 0L,
-                        name = name,
+                        name = resolvedName,
                         amountCents = amountCents,
                         type = state.transactionType,
                         tagId = state.selectedTagId,
@@ -340,10 +376,20 @@ class QuickAddViewModel @Inject constructor(
                         note = state.manualNote,
                     ),
                 )
-            }.onFailure { throwable ->
-                if (throwable is CancellationException) throw throwable
-                Log.w(TAG, "Failed to save template", throwable)
             }
+                .onSuccess {
+                    _uiState.update { it.copy(templateBusy = false) }
+                    _events.tryEmit(QuickAddEvent.TemplateSaved(resolvedName))
+                }
+                .onFailure { throwable ->
+                    if (throwable is CancellationException) {
+                        _uiState.update { it.copy(templateBusy = false) }
+                        throw throwable
+                    }
+                    Log.w(TAG, "Failed to save template", throwable)
+                    _uiState.update { it.copy(templateBusy = false) }
+                    _events.tryEmit(QuickAddEvent.TemplateSaveFailed)
+                }
         }
     }
 
