@@ -416,7 +416,6 @@ internal fun SubscriptionContent(
         } else {
             item(key = "header") {
                 SwissCatalogSectionHeader(
-                    indexLabel = "01",
                     title = "订阅编目",
                     rightLabel = "月均",
                 )

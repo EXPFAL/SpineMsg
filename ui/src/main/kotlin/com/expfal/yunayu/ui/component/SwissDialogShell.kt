@@ -748,10 +748,10 @@ internal fun SwissAssetMasthead(
     }
 }
 
-/** 编目列表表头：`paperHeader` 底，左 `01 标题`，右副列标签，底部 `1dp dividerSoft`。 */
+/** 编目列表表头：`paperHeader` 底，左标题（可选前置序号），右副列标签，底部 `1dp dividerSoft`。 */
 @Composable
 internal fun SwissCatalogSectionHeader(
-    indexLabel: String,
+    indexLabel: String? = null,
     title: String,
     rightLabel: String,
 ) {
@@ -765,15 +765,17 @@ internal fun SwissCatalogSectionHeader(
                 .padding(start = 14.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = indexLabel,
-                style = tokens.typography.metaMono.copy(fontWeight = FontWeight.Bold),
-                color = tokens.colors.inkMuted,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.width(24.dp),
-            )
-            Spacer(Modifier.width(8.dp))
+            if (indexLabel != null && indexLabel.isNotBlank()) {
+                Text(
+                    text = indexLabel,
+                    style = tokens.typography.metaMono.copy(fontWeight = FontWeight.Bold),
+                    color = tokens.colors.inkMuted,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.width(24.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+            }
             Text(
                 text = title,
                 style = tokens.typography.metaStrong,

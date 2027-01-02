@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -38,6 +39,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.expfal.yunayu.ui.theme.YunayuTheme
 import com.expfal.yunayu.ui.theme.smartNavBarBottomPadding
+import com.expfal.yunayu.ui.util.SwissHapticTier
+import com.expfal.yunayu.ui.util.performSwissHaptic
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -72,6 +75,13 @@ fun SwissSpineScaffold(
     content: @Composable () -> Unit,
 ) {
     val tokens = YunayuTheme.tokens
+    val context = LocalContext.current
+    val onSpineSelect: (SwissNavDestination) -> Unit = { destination ->
+        if (destination != active) {
+            context.performSwissHaptic(SwissHapticTier.KEY_TAP)
+        }
+        onSelect(destination)
+    }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -132,7 +142,7 @@ fun SwissSpineScaffold(
                             SpineNavItem(
                                 destination = destination,
                                 isSelected = active == destination,
-                                onClick = { onSelect(destination) },
+                                onClick = { onSpineSelect(destination) },
                             )
                         }
                     }
@@ -159,7 +169,7 @@ fun SwissSpineScaffold(
                             SpineNavItem(
                                 destination = destination,
                                 isSelected = active == destination,
-                                onClick = { onSelect(destination) },
+                                onClick = { onSpineSelect(destination) },
                             )
                         }
                     }
