@@ -5,7 +5,7 @@
 <h1 align="center">SpineMsg</h1>
 
 <p align="center">
-  <strong>1.0.3</strong> · 100% 离线 · 瑞士网格 × 气泡流 Android 原生记账<br />
+  <strong>1.0.4</strong> · 100% 离线 · 瑞士网格 × 气泡流 Android 原生记账<br />
   瑞士白黑 × 荧光黄 · 48dp 左黑竖脊 · 零网络权限，账本永远只留在你的手机里
 </p>
 
@@ -140,7 +140,7 @@ CI 每次推送与 PR 均执行单元测试、`ktlintCheck`、R8 Release 冒烟�
 
 ## 发布与版本状态
 
-- **当前版本**：**1.0.3**（`versionCode 4`）
+- **当前版本**：**1.0.4**（`versionCode 5`）
 - **发布流程**：推送 `v*` tag 后由 GitHub Actions CI 自动构建并发布正式 R8 签名 APK（需 Secrets：`YUNAYU_RELEASE_KEYSTORE_B64`、`YUNAYU_RELEASE_KEYSTORE_PASSWORD`、`YUNAYU_RELEASE_KEY_ALIAS`、`YUNAYU_RELEASE_KEY_PASSWORD`）
 
 ---
