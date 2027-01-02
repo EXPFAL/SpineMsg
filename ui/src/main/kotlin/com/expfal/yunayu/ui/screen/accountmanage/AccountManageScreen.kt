@@ -419,7 +419,6 @@ internal fun AccountListContent(
         }
         item(key = "header") {
             SwissCatalogSectionHeader(
-                indexLabel = "01",
                 title = "账户编目",
                 rightLabel = "当前余额",
             )
