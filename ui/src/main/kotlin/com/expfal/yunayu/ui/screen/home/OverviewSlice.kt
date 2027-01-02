@@ -39,6 +39,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasurePolicy
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -50,6 +57,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import com.expfal.yunayu.ui.component.SwissNavDestination
 import com.expfal.yunayu.ui.component.SwissSpineScaffold
@@ -1003,69 +1012,184 @@ private fun BudgetPacingRuler(
 
         Spacer(Modifier.height(4.dp))
 
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val density = LocalDensity.current
-            val textMeasurer = rememberTextMeasurer()
-            val availablePx = with(density) { maxWidth.roundToPx() }
-            val gapPx = with(density) { 8.dp.roundToPx() }
-            val leftWidthPx = remember(pacing.leftText, leftStyle, density) {
-                textMeasurer.measure(
+        Layout(
+            modifier = Modifier.fillMaxWidth(),
+            content = {
+                Text(
                     text = pacing.leftText,
                     style = leftStyle,
-                    softWrap = false,
-                    maxLines = 1,
-                ).size.width
-            }
-            val rightWidthPx = remember(pacing.rightText, rightStyle, density) {
-                textMeasurer.measure(
+                    color = leftColor,
+                    maxLines = 2,
+                )
+                Text(
                     text = pacing.rightText,
                     style = rightStyle,
-                    softWrap = false,
+                    color = rightColor,
                     maxLines = 1,
-                ).size.width
-            }
-            val fitsSingleLine = leftWidthPx + gapPx + rightWidthPx <= availablePx
+                    softWrap = false,
+                    overflow = TextOverflow.Visible,
+                )
+            },
+            measurePolicy = PacingTextMeasurePolicy,
+        )
+    }
+}
 
-            if (fitsSingleLine) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = pacing.leftText,
-                        style = leftStyle,
-                        color = leftColor,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                    Text(
-                        text = pacing.rightText,
-                        style = rightStyle,
-                        color = rightColor,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
+private val PacingGap = 8.dp
+private val PacingStackGap = 2.dp
+
+private fun fitsPacingSingleRow(
+    leftWidth: Int,
+    rightWidth: Int,
+    gapPx: Int,
+    availableWidth: Int,
+): Boolean {
+    if (availableWidth == Constraints.Infinity) return true
+    return leftWidth.toLong() + gapPx.toLong() + rightWidth.toLong() <= availableWidth.toLong()
+}
+
+private object PacingTextMeasurePolicy : MeasurePolicy {
+    override fun MeasureScope.measure(
+        measurables: List<Measurable>,
+        constraints: Constraints,
+    ): MeasureResult {
+        val gapPx = PacingGap.roundToPx()
+        val stackGapPx = PacingStackGap.roundToPx()
+        val looseConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+        val singleLineConstraints = looseConstraints.copy(maxWidth = Constraints.Infinity)
+
+        return when (measurables.size) {
+            0 -> {
+                val width = if (constraints.hasBoundedWidth) constraints.maxWidth else constraints.minWidth
+                val height = constraints.minHeight
+                layout(width, height) {}
+            }
+            1 -> {
+                val child = measurables[0].measure(looseConstraints)
+                val width = if (constraints.hasBoundedWidth) {
+                    constraints.maxWidth
+                } else {
+                    constraints.constrainWidth(child.width)
                 }
-            } else {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = pacing.leftText,
-                        style = leftStyle,
-                        color = leftColor,
-                        maxLines = 2,
+                val height = constraints.constrainHeight(child.height)
+                layout(width, height) {
+                    child.placeRelative(0, 0)
+                }
+            }
+            else -> {
+                val leftMeasurable = measurables[0]
+                val rightMeasurable = measurables[1]
+                val leftNaturalWidth = leftMeasurable.maxIntrinsicWidth(Constraints.Infinity)
+                val rightNaturalWidth = rightMeasurable.maxIntrinsicWidth(Constraints.Infinity)
+                val singleRow = fitsPacingSingleRow(
+                    leftWidth = leftNaturalWidth,
+                    rightWidth = rightNaturalWidth,
+                    gapPx = gapPx,
+                    availableWidth = constraints.maxWidth,
+                )
+
+                if (singleRow) {
+                    val left = leftMeasurable.measure(singleLineConstraints)
+                    val right = rightMeasurable.measure(singleLineConstraints)
+                    val contentWidth = (left.width.toLong() + gapPx.toLong() + right.width.toLong())
+                        .coerceAtMost(Int.MAX_VALUE.toLong())
+                        .toInt()
+                    val width = if (constraints.hasBoundedWidth) {
+                        constraints.maxWidth
+                    } else {
+                        constraints.constrainWidth(contentWidth)
+                    }
+                    val height = constraints.constrainHeight(maxOf(left.height, right.height))
+                    layout(width, height) {
+                        val leftY = (height - left.height) / 2
+                        val rightY = (height - right.height) / 2
+                        left.placeRelative(0, leftY)
+                        right.placeRelative(width - right.width, rightY)
+                    }
+                } else {
+                    val left = leftMeasurable.measure(looseConstraints)
+                    val right = rightMeasurable.measure(looseConstraints)
+                    val contentWidth = maxOf(left.width, right.width)
+                    val width = if (constraints.hasBoundedWidth) {
+                        constraints.maxWidth
+                    } else {
+                        constraints.constrainWidth(contentWidth)
+                    }
+                    val height = constraints.constrainHeight(left.height + stackGapPx + right.height)
+                    layout(width, height) {
+                        left.placeRelative(0, 0)
+                        right.placeRelative(0, left.height + stackGapPx)
+                    }
+                }
+            }
+        }
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicWidth(
+        measurables: List<IntrinsicMeasurable>,
+        height: Int,
+    ): Int = when (measurables.size) {
+        0 -> 0
+        1 -> measurables[0].minIntrinsicWidth(height)
+        else -> maxOf(
+            measurables[0].minIntrinsicWidth(height),
+            measurables[1].minIntrinsicWidth(height),
+        )
+    }
+
+    override fun IntrinsicMeasureScope.maxIntrinsicWidth(
+        measurables: List<IntrinsicMeasurable>,
+        height: Int,
+    ): Int = when (measurables.size) {
+        0 -> 0
+        1 -> measurables[0].maxIntrinsicWidth(height)
+        else -> {
+            val gapPx = PacingGap.roundToPx()
+            (
+                measurables[0].maxIntrinsicWidth(height).toLong() +
+                    gapPx.toLong() +
+                    measurables[1].maxIntrinsicWidth(height).toLong()
+                ).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        }
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(
+        measurables: List<IntrinsicMeasurable>,
+        width: Int,
+    ): Int = measureIntrinsicHeight(measurables = measurables, width = width, useMin = true)
+
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(
+        measurables: List<IntrinsicMeasurable>,
+        width: Int,
+    ): Int = measureIntrinsicHeight(measurables = measurables, width = width, useMin = false)
+
+    private fun IntrinsicMeasureScope.measureIntrinsicHeight(
+        measurables: List<IntrinsicMeasurable>,
+        width: Int,
+        useMin: Boolean,
+    ): Int {
+        val gapPx = PacingGap.roundToPx()
+        val stackGapPx = PacingStackGap.roundToPx()
+        fun IntrinsicMeasurable.heightFor(w: Int): Int =
+            if (useMin) minIntrinsicHeight(w) else maxIntrinsicHeight(w)
+
+        return when (measurables.size) {
+            0 -> 0
+            1 -> measurables[0].heightFor(width)
+            else -> {
+                val left = measurables[0]
+                val right = measurables[1]
+                val leftNaturalWidth = left.maxIntrinsicWidth(Constraints.Infinity)
+                val rightNaturalWidth = right.maxIntrinsicWidth(Constraints.Infinity)
+                if (fitsPacingSingleRow(leftNaturalWidth, rightNaturalWidth, gapPx, width)) {
+                    maxOf(
+                        left.heightFor(Constraints.Infinity),
+                        right.heightFor(Constraints.Infinity),
                     )
-                    Text(
-                        text = pacing.rightText,
-                        style = rightStyle,
-                        color = rightColor,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Visible,
-                    )
+                } else {
+                    left.heightFor(width) +
+                        stackGapPx +
+                        right.heightFor(Constraints.Infinity)
                 }
             }
         }
