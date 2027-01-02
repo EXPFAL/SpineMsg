@@ -23,7 +23,9 @@ import com.expfal.yunayu.domain.usecase.AddTransactionUseCase
 import com.expfal.yunayu.domain.usecase.GetRecentCategoriesUseCase
 import com.expfal.yunayu.domain.usecase.MonthlyBudgetEngine
 import com.expfal.yunayu.domain.usecase.RecordTransferUseCase
+import com.expfal.yunayu.ui.screen.stream.ComposerPrefillRequest
 import com.expfal.yunayu.ui.util.parseAmountToCents
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -360,6 +362,232 @@ class QuickAddViewModelTest {
         assertEquals(null, vm.uiState.value.occurredAt)
     }
 
+    @Test
+    fun `resetForOpen null restores defaults with suggested tag and last used account`() = runTest {
+        val tagRepo = FakeTagRepository().apply {
+            rootTags = listOf(tag(1L, "生活"))
+            childrenByParent = mapOf(1L to listOf(tag(2L, "餐饮", parentId = 1L), tag(3L, "通勤", parentId = 1L)))
+            recentTagsByType = mapOf(TransactionType.EXPENSE to listOf(tag(2L, "餐饮", parentId = 1L)))
+        }
+        val accountRepo = FakeAccountRepository().apply {
+            accounts = listOf(Account(5L, "微信"), Account(6L, "银行卡"))
+            lastUsed = 5L
+        }
+        val vm = viewModel(tagRepo = tagRepo, accountRepo = accountRepo)
+        runCurrent()
+
+        vm.onDigit('9')
+        vm.onManualNoteChange("旧备注")
+        vm.onSelectAccount(6L)
+        vm.onSelectTag(3L)
+
+        vm.resetForOpen(null)
+        runCurrent()
+
+        val state = vm.uiState.value
+        assertEquals("", state.amountText)
+        assertEquals("", state.manualNote)
+        assertEquals(TransactionType.EXPENSE, state.transactionType)
+        assertFalse(state.transferMode)
+        assertEquals(2L, state.selectedTagId)
+        assertEquals(5L, state.selectedAccountId)
+        assertNull(state.occurredAt)
+    }
+
+    @Test
+    fun `resetForOpen prefills expense fields and leaves occurredAt null`() = runTest {
+        val tagRepo = FakeTagRepository().apply {
+            rootTags = listOf(tag(1L, "生活"))
+            childrenByParent = mapOf(1L to listOf(tag(2L, "餐饮", parentId = 1L)))
+        }
+        val accountRepo = FakeAccountRepository().apply {
+            accounts = listOf(Account(5L, "微信"), Account(6L, "支付宝"))
+            lastUsed = 6L
+        }
+        val vm = viewModel(tagRepo = tagRepo, accountRepo = accountRepo)
+        runCurrent()
+
+        vm.resetForOpen(
+            ComposerPrefillRequest(
+                requestId = 100L,
+                isTransfer = false,
+                type = TransactionType.EXPENSE,
+                amountCents = 1_850L,
+                tagId = 2L,
+                accountId = 5L,
+                note = "食堂黄焖鸡",
+            ),
+        )
+        runCurrent()
+
+        val state = vm.uiState.value
+        assertFalse(state.transferMode)
+        assertEquals(TransactionType.EXPENSE, state.transactionType)
+        assertEquals("18.5", state.amountText)
+        assertEquals(2L, state.selectedTagId)
+        assertEquals(5L, state.selectedAccountId)
+        assertEquals("食堂黄焖鸡", state.manualNote)
+        assertNull(state.occurredAt)
+    }
+
+    @Test
+    fun `resetForOpen with null tagId is not overwritten by async suggested tags`() = runTest {
+        val tagsGate = CompletableDeferred<Unit>()
+        val tagRepo = FakeTagRepository().apply {
+            rootTags = listOf(tag(1L, "生活"))
+            childrenByParent = mapOf(1L to listOf(tag(2L, "餐饮", parentId = 1L)))
+            recentTagsByType = mapOf(TransactionType.EXPENSE to listOf(tag(2L, "餐饮", parentId = 1L)))
+            recentTagsGate = tagsGate
+        }
+        val vm = viewModel(tagRepo = tagRepo)
+        tagsGate.complete(Unit)
+        runCurrent()
+
+        val nextGate = CompletableDeferred<Unit>()
+        tagRepo.recentTagsGate = nextGate
+        vm.resetForOpen(
+            ComposerPrefillRequest(
+                requestId = 101L,
+                isTransfer = false,
+                type = TransactionType.EXPENSE,
+                amountCents = 1_000L,
+                tagId = null,
+                accountId = null,
+                note = "未分类记一笔",
+            ),
+        )
+        runCurrent()
+        assertNull(vm.uiState.value.selectedTagId)
+
+        nextGate.complete(Unit)
+        runCurrent()
+        assertNull(vm.uiState.value.selectedTagId)
+        assertTrue(vm.uiState.value.suggestedTags.isNotEmpty())
+    }
+
+    @Test
+    fun `resetForOpen with null accountId is not overwritten by async reloadAccounts`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val accountRepo = FakeAccountRepository().apply {
+            accounts = listOf(Account(5L, "微信"))
+            lastUsed = 5L
+            accountsGate = gate
+        }
+        val vm = viewModel(accountRepo = accountRepo)
+        gate.complete(Unit)
+        runCurrent()
+
+        val reloadGate = CompletableDeferred<Unit>()
+        accountRepo.accountsGate = reloadGate
+        vm.resetForOpen(
+            ComposerPrefillRequest(
+                requestId = 102L,
+                isTransfer = false,
+                type = TransactionType.EXPENSE,
+                amountCents = 2_000L,
+                tagId = null,
+                accountId = null,
+                note = null,
+            ),
+        )
+        runCurrent()
+        assertNull(vm.uiState.value.selectedAccountId)
+
+        reloadGate.complete(Unit)
+        runCurrent()
+        assertNull(vm.uiState.value.selectedAccountId)
+    }
+
+    @Test
+    fun `resetForOpen prefills income without clearing tagId via setType`() = runTest {
+        val tagRepo = FakeTagRepository().apply {
+            rootTags = listOf(tag(8L, "收入"))
+            childrenByParent = mapOf(8L to listOf(tag(9L, "兼职", parentId = 8L)))
+            recentTagsByType = mapOf(TransactionType.INCOME to listOf(tag(10L, "奖金", parentId = 8L)))
+        }
+        val vm = viewModel(tagRepo = tagRepo)
+        runCurrent()
+
+        vm.resetForOpen(
+            ComposerPrefillRequest(
+                requestId = 103L,
+                isTransfer = false,
+                type = TransactionType.INCOME,
+                amountCents = 12_000L,
+                tagId = 9L,
+                accountId = null,
+                note = "海报设计",
+            ),
+        )
+        runCurrent()
+
+        val state = vm.uiState.value
+        assertEquals(TransactionType.INCOME, state.transactionType)
+        assertEquals(9L, state.selectedTagId)
+        assertEquals("120", state.amountText)
+        assertEquals("海报设计", state.manualNote)
+    }
+
+    @Test
+    fun `resetForOpen prefills transfer mode and both accounts`() = runTest {
+        val accountRepo = FakeAccountRepository().apply {
+            accounts = listOf(Account(1L, "微信"), Account(2L, "银行卡"))
+        }
+        val vm = viewModel(accountRepo = accountRepo)
+        runCurrent()
+
+        vm.resetForOpen(
+            ComposerPrefillRequest(
+                requestId = 104L,
+                isTransfer = true,
+                amountCents = 50_000L,
+                fromAccountId = 2L,
+                toAccountId = 1L,
+                note = "提现",
+            ),
+        )
+        runCurrent()
+
+        val state = vm.uiState.value
+        assertTrue(state.transferMode)
+        assertEquals("500", state.amountText)
+        assertEquals(2L, state.fromAccountId)
+        assertEquals(1L, state.toAccountId)
+        assertEquals("提现", state.transferNote)
+        assertNull(state.occurredAt)
+    }
+
+    @Test
+    fun `resetForOpen loads allTagsByRoot when prefilled tag is outside suggested tags`() = runTest {
+        val root = tag(1L, "生活")
+        val suggested = tag(2L, "餐饮", parentId = 1L)
+        val nonSuggested = tag(3L, "书本", parentId = 1L)
+        val tagRepo = FakeTagRepository().apply {
+            rootTags = listOf(root)
+            childrenByParent = mapOf(1L to listOf(suggested, nonSuggested))
+            recentTagsByType = mapOf(TransactionType.EXPENSE to listOf(suggested))
+        }
+        val vm = viewModel(tagRepo = tagRepo)
+        runCurrent()
+
+        vm.resetForOpen(
+            ComposerPrefillRequest(
+                requestId = 105L,
+                isTransfer = false,
+                type = TransactionType.EXPENSE,
+                amountCents = 3_500L,
+                tagId = 3L,
+                accountId = null,
+                note = "买书",
+            ),
+        )
+        runCurrent()
+
+        val state = vm.uiState.value
+        assertEquals(3L, state.selectedTagId)
+        assertTrue(state.allTagsByRoot[root].orEmpty().any { it.id == 3L })
+    }
+
     private fun tag(id: Long, name: String, parentId: Long? = null) =
         Tag(id = id, name = name, parentId = parentId)
 
@@ -392,8 +620,12 @@ class QuickAddViewModelTest {
         var accounts: List<Account> = emptyList()
         var lastUsed: Long? = null
         var savedLastUsed: Long? = null
+        var accountsGate: CompletableDeferred<Unit>? = null
         override fun observeAccounts(): Flow<List<Account>> = flowOf(accounts)
-        override suspend fun getAccounts(): List<Account> = accounts
+        override suspend fun getAccounts(): List<Account> {
+            accountsGate?.await()
+            return accounts
+        }
         override fun observeBalances(): Flow<List<AccountBalance>> = flowOf(emptyList())
         override suspend fun addAccount(name: String): Long = 0L
         override suspend fun addAccount(name: String, initialBalanceCents: Long): Long = 0L
@@ -411,12 +643,16 @@ class QuickAddViewModelTest {
     private class FakeTagRepository : TagRepository {
         var rootTags: List<Tag> = listOf(Tag(1L, "生活", null))
         var childrenByParent: Map<Long, List<Tag>> = mapOf(1L to listOf(Tag(2L, "餐饮", 1L)))
+        var recentTagsByType: Map<TransactionType, List<Tag>> = emptyMap()
+        var recentTagsGate: CompletableDeferred<Unit>? = null
         override fun observeAll(): Flow<List<Tag>> = flowOf(rootTags + childrenByParent.values.flatten())
         override fun observeChildren(parentId: Long?): Flow<List<Tag>> = flowOf(emptyList())
         override suspend fun getChildren(parentId: Long?): List<Tag> =
             if (parentId == null) rootTags else childrenByParent[parentId].orEmpty()
-        override suspend fun getRecentUsedTags(sinceEpochMillis: Long, type: TransactionType, limit: Int): List<Tag> =
-            emptyList()
+        override suspend fun getRecentUsedTags(sinceEpochMillis: Long, type: TransactionType, limit: Int): List<Tag> {
+            recentTagsGate?.await()
+            return recentTagsByType[type].orEmpty()
+        }
         override suspend fun updateSortOrder(tags: List<Tag>) = Unit
         override suspend fun addSubTag(parentId: Long, name: String, icon: String?): Long = 100L
         override suspend fun addRootTag(name: String, icon: String?): Long = 0L

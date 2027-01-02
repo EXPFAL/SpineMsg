@@ -18,6 +18,7 @@ import com.expfal.yunayu.domain.usecase.DeleteTransferUseCase
 import com.expfal.yunayu.domain.util.LedgerListLimits
 import com.expfal.yunayu.domain.util.TagTreeLoader
 import com.expfal.yunayu.domain.util.TimeWindows
+import com.expfal.yunayu.ui.screen.stream.ComposerPrefillRequest
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
@@ -91,6 +92,7 @@ data class TransactionManageUiState(
     val selectionMode: Boolean = false,
     val selectedTransactionIds: Set<Long> = emptySet(),
     val pendingBatchDelete: Boolean = false,
+    val prefillLookupInFlight: Boolean = false,
 )
 
 /** 收支管理屏对外暴露的一次性事件。 */
@@ -271,6 +273,57 @@ class TransactionManageViewModel @Inject constructor(
     /** 取消删除确认，清空 [TransactionManageUiState.pendingDelete]。 */
     fun cancelDelete() {
         _uiState.update { it.copy(pendingDelete = null) }
+    }
+
+    /** 回查单条记录并组装「再记一笔」预填请求；在途期间防重入。 */
+    fun resolveComposerPrefill(
+        id: Long,
+        isTransfer: Boolean,
+        onResolved: (ComposerPrefillRequest) -> Unit,
+        onMissing: () -> Unit,
+    ) {
+        if (_uiState.value.prefillLookupInFlight) return
+        _uiState.update { it.copy(prefillLookupInFlight = true) }
+        viewModelScope.launch {
+            val resolved = try {
+                if (isTransfer) {
+                    transferRepository.getById(id)?.let { tf ->
+                        ComposerPrefillRequest(
+                            requestId = System.nanoTime(),
+                            isTransfer = true,
+                            amountCents = tf.amountCents,
+                            fromAccountId = tf.fromAccountId,
+                            toAccountId = tf.toAccountId,
+                            note = tf.note,
+                        )
+                    }
+                } else {
+                    transactionRepository.getById(id)?.let { tx ->
+                        ComposerPrefillRequest(
+                            requestId = System.nanoTime(),
+                            isTransfer = false,
+                            type = tx.type,
+                            amountCents = tx.amountCents,
+                            tagId = tx.tagId,
+                            accountId = tx.accountId,
+                            note = tx.note,
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to resolve composer prefill id=$id isTransfer=$isTransfer", e)
+                null
+            } finally {
+                _uiState.update { it.copy(prefillLookupInFlight = false) }
+            }
+            if (resolved != null) {
+                onResolved(resolved)
+            } else {
+                onMissing()
+            }
+        }
     }
 
     /** 切换「收支 / 转账」列表维度；清空两侧待确认删除与多选状态，避免跨 Tab 弹窗叠加。 */

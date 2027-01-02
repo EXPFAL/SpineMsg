@@ -21,6 +21,7 @@ import com.expfal.yunayu.domain.usecase.DeleteTransferUseCase
 import com.expfal.yunayu.domain.util.LedgerListLimits
 import com.expfal.yunayu.domain.util.TimeWindows
 import com.expfal.yunayu.ui.screen.quickadd.MainDispatcherRule
+import com.expfal.yunayu.ui.screen.stream.ComposerPrefillRequest
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -730,6 +731,216 @@ class TransactionManageViewModelTest {
         assertFalse(vm.uiState.value.busy)
     }
 
+    @Test
+    fun `resolveComposerPrefill resolves expense transaction fields`() = runTest {
+        val txRepo = FakeTransactionRepository().apply {
+            transactionsById[11L] = Transaction(
+                id = 11L,
+                amountCents = 2_450L,
+                type = TransactionType.EXPENSE,
+                note = "午饭",
+                tagId = 3L,
+                accountId = 5L,
+                occurredAt = 123_456L,
+            )
+        }
+        val vm = viewModel(txRepo)
+        settle()
+
+        var resolved: ComposerPrefillRequest? = null
+        var missingCalled = false
+        vm.resolveComposerPrefill(
+            id = 11L,
+            isTransfer = false,
+            onResolved = { resolved = it },
+            onMissing = { missingCalled = true },
+        )
+        runCurrent()
+
+        assertFalse(missingCalled)
+        assertEquals(TransactionType.EXPENSE, resolved?.type)
+        assertEquals(false, resolved?.isTransfer)
+        assertEquals(2_450L, resolved?.amountCents)
+        assertEquals(3L, resolved?.tagId)
+        assertEquals(5L, resolved?.accountId)
+        assertEquals("午饭", resolved?.note)
+    }
+
+    @Test
+    fun `resolveComposerPrefill resolves income transaction type`() = runTest {
+        val txRepo = FakeTransactionRepository().apply {
+            transactionsById[12L] = Transaction(
+                id = 12L,
+                amountCents = 12_000L,
+                type = TransactionType.INCOME,
+                note = "兼职",
+                tagId = 9L,
+                accountId = null,
+                occurredAt = 200_000L,
+            )
+        }
+        val vm = viewModel(txRepo)
+        settle()
+
+        var resolved: ComposerPrefillRequest? = null
+        vm.resolveComposerPrefill(
+            id = 12L,
+            isTransfer = false,
+            onResolved = { resolved = it },
+            onMissing = {},
+        )
+        runCurrent()
+
+        assertEquals(TransactionType.INCOME, resolved?.type)
+        assertEquals(12_000L, resolved?.amountCents)
+        assertEquals(9L, resolved?.tagId)
+        assertNull(resolved?.accountId)
+        assertEquals("兼职", resolved?.note)
+    }
+
+    @Test
+    fun `resolveComposerPrefill resolves transfer with both account ids`() = runTest {
+        val transferRepo = FakeTransferRepository().apply {
+            transfersById[21L] = transfer(
+                id = 21L,
+                from = 7L,
+                to = 8L,
+                amount = 50_000L,
+                note = "提现",
+                occurredAt = 300_000L,
+            )
+        }
+        val vm = viewModel(FakeTransactionRepository(), transferRepo = transferRepo)
+        settle()
+
+        var resolved: ComposerPrefillRequest? = null
+        vm.resolveComposerPrefill(
+            id = 21L,
+            isTransfer = true,
+            onResolved = { resolved = it },
+            onMissing = {},
+        )
+        runCurrent()
+
+        assertEquals(true, resolved?.isTransfer)
+        assertEquals(50_000L, resolved?.amountCents)
+        assertEquals(7L, resolved?.fromAccountId)
+        assertEquals(8L, resolved?.toAccountId)
+        assertEquals("提现", resolved?.note)
+    }
+
+    @Test
+    fun `resolveComposerPrefill calls onMissing when record does not exist`() = runTest {
+        val vm = viewModel(FakeTransactionRepository())
+        settle()
+
+        var resolvedCalled = false
+        var missingCalled = false
+        vm.resolveComposerPrefill(
+            id = 999L,
+            isTransfer = false,
+            onResolved = { resolvedCalled = true },
+            onMissing = { missingCalled = true },
+        )
+        runCurrent()
+
+        assertFalse(resolvedCalled)
+        assertTrue(missingCalled)
+    }
+
+    @Test
+    fun `resolveComposerPrefill ignores duplicate calls while lookup is in flight`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val txRepo = FakeTransactionRepository().apply {
+            transactionsById[31L] = Transaction(
+                id = 31L,
+                amountCents = 1_500L,
+                type = TransactionType.EXPENSE,
+            )
+            getByIdGate = gate
+        }
+        val vm = viewModel(txRepo)
+        settle()
+
+        val resolvedList = mutableListOf<ComposerPrefillRequest>()
+        vm.resolveComposerPrefill(
+            id = 31L,
+            isTransfer = false,
+            onResolved = { resolvedList += it },
+            onMissing = {},
+        )
+        vm.resolveComposerPrefill(
+            id = 31L,
+            isTransfer = false,
+            onResolved = { resolvedList += it },
+            onMissing = {},
+        )
+
+        assertEquals(listOf(31L), txRepo.getByIdCalls)
+        assertTrue(vm.uiState.value.prefillLookupInFlight)
+        gate.complete(Unit)
+        runCurrent()
+
+        assertFalse(vm.uiState.value.prefillLookupInFlight)
+        assertEquals(1, resolvedList.size)
+        txRepo.getByIdGate = null
+        vm.resolveComposerPrefill(
+            id = 31L,
+            isTransfer = false,
+            onResolved = { resolvedList += it },
+            onMissing = {},
+        )
+        runCurrent()
+        assertFalse(vm.uiState.value.prefillLookupInFlight)
+        assertEquals(2, resolvedList.size)
+    }
+
+    @Test
+    fun `resolveComposerPrefill clears in-flight state on lookup failure`() = runTest {
+        val txRepo = FakeTransactionRepository().apply {
+            getByIdError = IllegalStateException("db failed")
+        }
+        val vm = viewModel(txRepo)
+        settle()
+
+        var resolvedCalled = false
+        var missingCalled = false
+        vm.resolveComposerPrefill(
+            id = 41L,
+            isTransfer = false,
+            onResolved = { resolvedCalled = true },
+            onMissing = { missingCalled = true },
+        )
+        runCurrent()
+
+        assertFalse(resolvedCalled)
+        assertTrue(missingCalled)
+        assertFalse(vm.uiState.value.prefillLookupInFlight)
+    }
+
+    @Test
+    fun `resolveComposerPrefill clears in-flight state on cancellation without invoking callbacks`() = runTest {
+        val txRepo = FakeTransactionRepository().apply {
+            getByIdError = kotlinx.coroutines.CancellationException("cancelled")
+        }
+        val vm = viewModel(txRepo)
+        settle()
+
+        var resolvedCalled = false
+        var missingCalled = false
+        vm.resolveComposerPrefill(
+            id = 42L,
+            isTransfer = false,
+            onResolved = { resolvedCalled = true },
+            onMissing = { missingCalled = true },
+        )
+        runCurrent()
+
+        assertFalse(resolvedCalled)
+        assertFalse(missingCalled)
+        assertFalse(vm.uiState.value.prefillLookupInFlight)
+    }
+
     /** 推进虚拟时间跨过关键词防抖窗口，让初始查询与后续重查落定。 */
     private fun TestScope.settle() {
         advanceTimeBy(300)
@@ -785,10 +996,15 @@ class TransactionManageViewModelTest {
         val deleteCalls = mutableListOf<Long>()
         val deletedIds = mutableListOf<Long>()
         var deleteError: Throwable? = null
+        val transfersById = mutableMapOf<Long, Transfer>()
         var deleteGate: CompletableDeferred<Unit>? = null
         val batchTagUpdates = mutableListOf<Pair<List<Long>, Long?>>()
         val batchAccountUpdates = mutableListOf<Pair<List<Long>, Long?>>()
         val batchDeletedIds = mutableListOf<List<Long>>()
+        val transactionsById = mutableMapOf<Long, Transaction>()
+        val getByIdCalls = mutableListOf<Long>()
+        var getByIdGate: CompletableDeferred<Unit>? = null
+        var getByIdError: Throwable? = null
 
         override suspend fun add(transaction: Transaction): Long = 0L
 
@@ -874,7 +1090,12 @@ class TransactionManageViewModelTest {
 
         override suspend fun getOccurredAtsByTagIds(tagIds: List<Long>): List<Long> = emptyList()
 
-        override suspend fun getById(id: Long): Transaction? = null
+        override suspend fun getById(id: Long): Transaction? {
+            getByIdCalls += id
+            getByIdGate?.await()
+            getByIdError?.let { throw it }
+            return transactionsById[id]
+        }
 
         override suspend fun updateTransaction(transaction: Transaction) = Unit
 
@@ -954,6 +1175,7 @@ class TransactionManageViewModelTest {
         val deleteCalls = mutableListOf<Long>()
         val deletedIds = mutableListOf<Long>()
         var deleteError: Throwable? = null
+        val transfersById = mutableMapOf<Long, Transfer>()
 
         override fun observeTransfers(): Flow<List<Transfer>> = transfersFlow
 
@@ -966,7 +1188,7 @@ class TransactionManageViewModelTest {
             return transfersFlow
         }
 
-        override suspend fun getById(id: Long): Transfer? = null
+        override suspend fun getById(id: Long): Transfer? = transfersById[id]
 
         override suspend fun updateTransfer(transfer: Transfer) = Unit
 

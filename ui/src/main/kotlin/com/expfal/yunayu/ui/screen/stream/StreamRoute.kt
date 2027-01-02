@@ -1,6 +1,7 @@
 package com.expfal.yunayu.ui.screen.stream
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +42,19 @@ data class StreamDrillRequest(
     val uncategorizedOnly: Boolean = false,
 )
 
+/** 「流」页右滑「再记一笔」交给「记」页的预填请求（字段已解析）。 */
+data class ComposerPrefillRequest(
+    val requestId: Long,
+    val isTransfer: Boolean,
+    val type: TransactionType = TransactionType.EXPENSE,
+    val amountCents: Long,
+    val tagId: Long? = null,
+    val accountId: Long? = null,
+    val fromAccountId: Long? = null,
+    val toAccountId: Long? = null,
+    val note: String? = null,
+)
+
 private val WEEKDAY_LABELS = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
 /** 真实 ViewModel 绑定的「流」路由（自上而下气泡流 + 底部搜索栏 + `+` 筛选菜单）。 */
@@ -52,6 +66,7 @@ internal fun StreamRoute(
     onEditTransaction: (Long) -> Unit,
     onEditTransfer: (Long) -> Unit,
     onShowMessage: (String) -> Unit,
+    onRepeatRecord: (ComposerPrefillRequest) -> Unit = {},
     drillRequest: StreamDrillRequest? = null,
     onDrillConsumed: () -> Unit = {},
     viewModel: TransactionManageViewModel = viewModel(),
@@ -69,6 +84,11 @@ internal fun StreamRoute(
     var showTagSheet by remember { mutableStateOf(false) }
     var showBatchTagSheet by remember { mutableStateOf(false) }
     var showBatchAccountSheet by remember { mutableStateOf(false) }
+    val isRouteActive = remember { mutableStateOf(true) }
+    DisposableEffect(Unit) {
+        isRouteActive.value = true
+        onDispose { isRouteActive.value = false }
+    }
 
     LaunchedEffect(drillRequest) {
         val req = drillRequest ?: return@LaunchedEffect
@@ -146,6 +166,13 @@ internal fun StreamRoute(
         },
     )
 
+    val swipeEnabled = !uiState.selectionMode &&
+        !uiState.busy &&
+        uiState.pendingDelete == null &&
+        uiState.pendingTransferDelete == null &&
+        !uiState.pendingBatchDelete &&
+        !uiState.prefillLookupInFlight
+
     LedgerStreamContent(
         state = streamState,
         onNavSelect = onNavSelect,
@@ -220,6 +247,25 @@ internal fun StreamRoute(
                 uiState.transactions.firstOrNull { it.id == item.id }?.let(viewModel::requestDelete)
             }
         },
+        onRepeatBubble = { item ->
+            if (!uiState.prefillLookupInFlight) {
+                viewModel.resolveComposerPrefill(
+                    id = item.id,
+                    isTransfer = item.isTransfer,
+                    onResolved = { request ->
+                        if (isRouteActive.value) {
+                            onRepeatRecord(request)
+                        }
+                    },
+                    onMissing = {
+                        if (isRouteActive.value) {
+                            onShowMessage("原记录已不存在")
+                        }
+                    },
+                )
+            }
+        },
+        swipeEnabled = swipeEnabled,
         onLoadMore = viewModel::loadMore,
         onExitSelection = viewModel::exitSelectionMode,
         onToggleSelectAll = viewModel::toggleSelectAllVisible,
@@ -379,6 +425,7 @@ private fun buildTransactionDayGroups(transactions: List<RecentTransaction>): Li
             }.joinToString(" · ")
             StreamDayGroup(
                 headerText = header,
+                dayKey = date.toEpochDay(),
                 items = list.map { tx ->
                     val isIncome = tx.type == TransactionType.INCOME
                     val title = tx.note?.takeIf { it.isNotBlank() } ?: tx.tagName ?: "未分类"
@@ -412,6 +459,7 @@ private fun buildTransferDayGroups(transfers: List<TransferRow>): List<StreamDay
         .map { (date, list) ->
             StreamDayGroup(
                 headerText = "${formatStreamDate(date)} · 转账 ${list.size} 笔",
+                dayKey = date.toEpochDay(),
                 items = list.map { tf ->
                     val title = tf.note?.takeIf { it.isNotBlank() }
                         ?: "${tf.fromAccountName} → ${tf.toAccountName}"

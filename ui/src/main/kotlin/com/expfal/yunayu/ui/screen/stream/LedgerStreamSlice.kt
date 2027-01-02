@@ -32,8 +32,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -81,6 +83,7 @@ data class StreamBubbleItem(
 data class StreamDayGroup(
     val headerText: String,
     val items: List<StreamBubbleItem>,
+    val dayKey: Long = Long.MIN_VALUE,
 )
 
 /** 切片 2A：「流」无状态 UI 快照（聊天底部搜索栏 + `+` 筛选菜单）。 */
@@ -114,6 +117,8 @@ fun LedgerStreamContent(
     onExtraFilterClick: (String) -> Unit = {},
     onEditBubble: ((StreamBubbleItem) -> Unit)? = null,
     onDeleteBubble: ((StreamBubbleItem) -> Unit)? = null,
+    onRepeatBubble: ((StreamBubbleItem) -> Unit)? = null,
+    swipeEnabled: Boolean = true,
     onLoadMore: (() -> Unit)? = null,
     onExitSelection: () -> Unit = {},
     onToggleSelectAll: () -> Unit = {},
@@ -135,13 +140,7 @@ fun LedgerStreamContent(
     val totalLazyItems = (if (state.hasMore && onLoadMore != null && !state.selectionMode) 1 else 0) +
         state.dayGroups.sumOf { 1 + it.items.size }
     val lastRecordKey = state.dayGroups.lastOrNull()?.items?.lastOrNull()?.let { "${it.isTransfer}-${it.id}" }
-
-    // 默认打开与切换筛选后自动定位到最新记录（列表底端）
-    LaunchedEffect(state.activeFilter, state.searchQuery, state.loading, totalLazyItems, lastRecordKey) {
-        if (!state.loading && totalLazyItems > 0) {
-            listState.scrollToItem(totalLazyItems - 1)
-        }
-    }
+    val recordCount = state.dayGroups.sumOf { it.items.size }
 
     val isAtBottom by remember {
         derivedStateOf {
@@ -149,6 +148,40 @@ fun LedgerStreamContent(
             val lastVisible = info.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf true
             lastVisible.index >= info.totalItemsCount - 1
         }
+    }
+    var previousScrollSnapshot by remember { mutableStateOf<StreamScrollSnapshot?>(null) }
+    var lastObservedAtBottom by remember { mutableStateOf(true) }
+    val currentScrollSnapshot = StreamScrollSnapshot(
+        filter = state.activeFilter,
+        query = state.searchQuery,
+        extraSummary = state.activeExtraFilterSummary,
+        loading = state.loading,
+        totalLazyItems = totalLazyItems,
+        lastRecordKey = lastRecordKey,
+        recordCount = recordCount,
+    )
+
+    // 仅在首屏加载、筛选切换或原本处于底部时收到新记录后滚底；删除与加载更早记录保持阅读位置
+    LaunchedEffect(currentScrollSnapshot) {
+        val decision = streamScrollDecision(
+            previous = previousScrollSnapshot,
+            current = currentScrollSnapshot,
+            wasNearBottom = lastObservedAtBottom,
+        )
+        previousScrollSnapshot = currentScrollSnapshot
+        when (decision) {
+            StreamScrollDecision.NONE -> Unit
+            StreamScrollDecision.JUMP_TO_BOTTOM -> {
+                listState.scrollToItem(currentScrollSnapshot.totalLazyItems - 1)
+            }
+            StreamScrollDecision.ANIMATE_TO_BOTTOM -> {
+                listState.animateScrollToItem(currentScrollSnapshot.totalLazyItems - 1)
+            }
+        }
+    }
+
+    LaunchedEffect(isAtBottom) {
+        lastObservedAtBottom = isAtBottom
     }
 
     val body: @Composable () -> Unit = {
@@ -249,7 +282,10 @@ fun LedgerStreamContent(
                             if (state.hasMore && onLoadMore != null && !state.selectionMode) {
                                 item(key = "load-more-stream") {
                                     Box(
-                                        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = 4.dp)
+                                            .streamAnimateItem(this),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
@@ -266,11 +302,12 @@ fun LedgerStreamContent(
                                 }
                             }
                             state.dayGroups.forEach { group ->
-                                item(key = "hdr-${group.headerText}") {
+                                item(key = streamHeaderKey(group)) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(top = 4.dp, bottom = 2.dp),
+                                            .padding(top = 4.dp, bottom = 2.dp)
+                                            .streamAnimateItem(this),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
@@ -302,21 +339,29 @@ fun LedgerStreamContent(
                                         BubbleKind.TRANSFER -> Alignment.Center
                                     }
                                     Box(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        contentAlignment = alignment,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .streamAnimateItem(this),
                                     ) {
-                                        StreamBubbleCard(
-                                            kind = item.kind,
-                                            title = item.note,
-                                            amountText = item.amountText,
-                                            metaText = item.metaText,
-                                            expanded = !state.selectionMode && state.expandedId == item.id,
-                                            expandedDetail = item.expandedDetail,
-                                            onClick = { onBubbleClick(item.id) },
-                                            onEdit = onEditBubble?.let { cb -> { cb(item) } },
+                                        StreamSwipeBubble(
+                                            enabled = swipeEnabled,
+                                            bubbleAlignment = alignment,
+                                            onRepeat = onRepeatBubble?.let { cb -> { cb(item) } },
                                             onDelete = onDeleteBubble?.let { cb -> { cb(item) } },
-                                            selected = state.selectionMode && item.id in state.selectedIds,
-                                        )
+                                        ) {
+                                            StreamBubbleCard(
+                                                kind = item.kind,
+                                                title = item.note,
+                                                amountText = item.amountText,
+                                                metaText = item.metaText,
+                                                expanded = !state.selectionMode && state.expandedId == item.id,
+                                                expandedDetail = item.expandedDetail,
+                                                onClick = { onBubbleClick(item.id) },
+                                                onEdit = onEditBubble?.let { cb -> { cb(item) } },
+                                                onDelete = onDeleteBubble?.let { cb -> { cb(item) } },
+                                                selected = state.selectionMode && item.id in state.selectedIds,
+                                            )
+                                        }
                                     }
                                 }
                             }
