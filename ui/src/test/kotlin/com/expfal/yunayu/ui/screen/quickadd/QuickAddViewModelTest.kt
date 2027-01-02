@@ -226,6 +226,109 @@ class QuickAddViewModelTest {
     }
 
     @Test
+    fun `saveCurrentAsTemplate emits TemplateSaved supports custom name and falls back when blank`() = runTest {
+        val templateRepo = FakeQuickAddTemplateRepository()
+        val vm = viewModel(templateRepo = templateRepo)
+        runCurrent()
+
+        val events = mutableListOf<QuickAddEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.events.collect { events += it }
+        }
+
+        vm.onDigit('7')
+        vm.onManualNoteChange("早餐")
+        vm.saveCurrentAsTemplate("  早点  ")
+        runCurrent()
+
+        assertFalse(vm.uiState.value.templateBusy)
+        assertEquals("早点", vm.uiState.value.templates.single().name)
+        assertEquals(QuickAddEvent.TemplateSaved("早点"), events.last())
+
+        vm.saveCurrentAsTemplate("   ")
+        runCurrent()
+
+        assertFalse(vm.uiState.value.templateBusy)
+        assertEquals(2, vm.uiState.value.templates.size)
+        assertEquals("早餐", vm.uiState.value.templates.last().name)
+        assertEquals(QuickAddEvent.TemplateSaved("早餐"), events.last())
+    }
+
+    @Test
+    fun `saveCurrentAsTemplate and deleteTemplate emit failures and reset templateBusy`() = runTest {
+        val templateRepo = FakeQuickAddTemplateRepository().apply {
+            failOnUpsert = true
+            failOnDelete = true
+        }
+        val vm = viewModel(templateRepo = templateRepo)
+        runCurrent()
+
+        val events = mutableListOf<QuickAddEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.events.collect { events += it }
+        }
+
+        vm.onDigit('8')
+        vm.saveCurrentAsTemplate("咖啡")
+        runCurrent()
+
+        assertFalse(vm.uiState.value.templateBusy)
+        assertEquals(QuickAddEvent.TemplateSaveFailed, events.last())
+
+        vm.deleteTemplate(1L)
+        runCurrent()
+
+        assertFalse(vm.uiState.value.templateBusy)
+        assertEquals(QuickAddEvent.TemplateDeleteFailed, events.last())
+    }
+
+    @Test
+    fun `deleteTemplate emits TemplateDeleted and transfer mode ignores saveCurrentAsTemplate`() = runTest {
+        val templateRepo = FakeQuickAddTemplateRepository()
+        val vm = viewModel(templateRepo = templateRepo)
+        runCurrent()
+
+        val events = mutableListOf<QuickAddEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.events.collect { events += it }
+        }
+
+        vm.onDigit('9')
+        vm.saveCurrentAsTemplate("夜宵")
+        runCurrent()
+        val savedId = vm.uiState.value.templates.single().id
+
+        vm.setTransferMode()
+        vm.saveCurrentAsTemplate("x")
+        runCurrent()
+        assertEquals(1, vm.uiState.value.templates.size)
+
+        vm.deleteTemplate(savedId)
+        runCurrent()
+        assertFalse(vm.uiState.value.templateBusy)
+        assertTrue(vm.uiState.value.templates.isEmpty())
+        assertEquals(QuickAddEvent.TemplateDeleted, events.last())
+    }
+
+    @Test
+    fun `applyTemplate emits TemplateApplied after state update`() = runTest {
+        val vm = viewModel()
+        runCurrent()
+
+        val events = mutableListOf<QuickAddEvent>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.events.collect { events += it }
+        }
+
+        val template = QuickAddTemplate(42L, "午饭", 1_500L, TransactionType.EXPENSE, null, null, "午饭")
+        vm.applyTemplate(template)
+        runCurrent()
+
+        assertEquals("15", vm.uiState.value.amountText)
+        assertEquals(QuickAddEvent.TemplateApplied(42L), events.last())
+    }
+
+    @Test
     fun `custom occurredAt is persisted for expense and transfer then reset`() = runTest {
         val txRepo = FakeTransactionRepository()
         val transferRepo = FakeTransferRepository()
@@ -382,13 +485,17 @@ class QuickAddViewModelTest {
 
     private class FakeQuickAddTemplateRepository : QuickAddTemplateRepository {
         private val templates = MutableStateFlow<List<QuickAddTemplate>>(emptyList())
+        var failOnUpsert: Boolean = false
+        var failOnDelete: Boolean = false
         override fun observeAll(): Flow<List<QuickAddTemplate>> = templates
         override suspend fun upsert(template: QuickAddTemplate): Long {
+            if (failOnUpsert) throw IllegalStateException("upsert failed")
             val id = if (template.id == 0L) (templates.value.maxOfOrNull { it.id } ?: 0L) + 1 else template.id
             templates.value = templates.value.filterNot { it.id == id } + template.copy(id = id)
             return id
         }
         override suspend fun delete(id: Long) {
+            if (failOnDelete) throw IllegalStateException("delete failed")
             templates.value = templates.value.filterNot { it.id == id }
         }
     }

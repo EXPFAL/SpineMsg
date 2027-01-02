@@ -23,10 +23,11 @@ import androidx.compose.ui.unit.sp
 import com.expfal.yunayu.ui.theme.YunayuTheme
 
 /**
- * 浅色 4×4 瑞士建筑网格键盘（无算式、无模板）。
+ * 浅色瑞士建筑网格键盘。
  *
- * - 左下角替换原 `00` 键为「自定义时间」键，保持完整 4×4 建筑比例。
- * - 右下跨两行为唯一荧光黄主键 `↑ 发出`，左侧叠加 `1.5.dp` 墨黑锚边以守住 R02 灰度辨识度。
+ * - 默认（`onOperator == null`）维持 4×4 架构，供编辑页等既有调用方零改动复用。
+ * - 传入 `onOperator` 时在右侧扩展第 5 列运算符（`÷ × − +`），总高度保持 4 行不变。
+ * - 右下跨两行为唯一荧光黄主键：`evaluateMode` 下显示 `=`（仅求值不保存），否则显示 `↑ 发出`（或 `saveLabel`）。
  */
 @Composable
 fun SwissKeypad(
@@ -41,6 +42,10 @@ fun SwissKeypad(
     saveEnabled: Boolean = true,
     saving: Boolean = false,
     saveLabel: String = "发出",
+    onOperator: ((Char) -> Unit)? = null,
+    evaluateMode: Boolean = false,
+    onEvaluate: () -> Unit = {},
+    evaluateEnabled: Boolean = true,
 ) {
     val tokens = YunayuTheme.tokens
     val gap = tokens.dimens.keyGridGap
@@ -90,6 +95,16 @@ fun SwissKeypad(
                 isUtility = true,
                 accessibilityLabel = "退格",
             )
+            if (onOperator != null) {
+                KeypadCell(
+                    label = "÷",
+                    backgroundColor = tokens.colors.surfaceMuted,
+                    contentColor = tokens.colors.inkPrimary,
+                    onClick = { onOperator('÷') },
+                    modifier = Modifier.weight(1f),
+                    accessibilityLabel = "除以",
+                )
+            }
         }
 
         Row(
@@ -126,6 +141,16 @@ fun SwissKeypad(
                 isUtility = true,
                 accessibilityLabel = "清零",
             )
+            if (onOperator != null) {
+                KeypadCell(
+                    label = "×",
+                    backgroundColor = tokens.colors.surfaceMuted,
+                    contentColor = tokens.colors.inkPrimary,
+                    onClick = { onOperator('×') },
+                    modifier = Modifier.weight(1f),
+                    accessibilityLabel = "乘以",
+                )
+            }
         }
 
         Row(
@@ -192,33 +217,71 @@ fun SwissKeypad(
                 }
             }
 
-            val saveBg = if (saveEnabled) tokens.colors.volt else tokens.colors.surfaceMuted
-            val saveBorder = if (saveEnabled) tokens.colors.voltStroke else tokens.colors.cardBorder
-            val saveFg = if (saveEnabled) tokens.colors.voltStroke else tokens.colors.inkMuted
+            val isEvaluate = !saving && evaluateMode
+            val primaryEnabled = if (isEvaluate) evaluateEnabled else saveEnabled
+            val primaryBg = if (primaryEnabled) tokens.colors.volt else tokens.colors.surfaceMuted
+            val primaryBorder = if (primaryEnabled) tokens.colors.voltStroke else tokens.colors.cardBorder
+            val primaryFg = if (primaryEnabled) tokens.colors.voltStroke else tokens.colors.inkMuted
+            val primaryDescription = if (isEvaluate) "求值" else "${saveLabel}记录"
+            val primaryClick = if (isEvaluate) onEvaluate else onSave
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .height(saveHeight)
-                    .background(saveBg)
-                    .border(width = focusStroke, color = saveBorder)
-                    .semantics { contentDescription = "${saveLabel}记录" }
-                    .clickable(enabled = saveEnabled, role = Role.Button, onClick = onSave),
+                    .background(primaryBg)
+                    .border(width = focusStroke, color = primaryBorder)
+                    .semantics { contentDescription = primaryDescription }
+                    .clickable(enabled = primaryEnabled, role = Role.Button, onClick = primaryClick),
                 contentAlignment = Alignment.Center,
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (isEvaluate) {
                     Text(
-                        text = if (saving) "…" else "↑",
-                        style = tokens.typography.bodyStrong.copy(fontSize = 16.sp, fontWeight = FontWeight.Black),
-                        color = saveFg,
+                        text = "=",
+                        style = tokens.typography.displayStat.copy(fontWeight = FontWeight.Black),
+                        color = primaryFg,
                         maxLines = 1,
                         softWrap = false,
                     )
-                    Text(
-                        text = if (saving) "保存中" else saveLabel,
-                        style = tokens.typography.bodyStrong.copy(fontSize = 14.sp, fontWeight = FontWeight.Black),
-                        color = saveFg,
-                        maxLines = 1,
-                        softWrap = false,
+                } else {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = if (saving) "…" else "↑",
+                            style = tokens.typography.bodyStrong.copy(fontSize = 16.sp, fontWeight = FontWeight.Black),
+                            color = primaryFg,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        Text(
+                            text = if (saving) "保存中" else saveLabel,
+                            style = tokens.typography.bodyStrong.copy(fontSize = 14.sp, fontWeight = FontWeight.Black),
+                            color = primaryFg,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
+
+            if (onOperator != null) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(gap),
+                ) {
+                    KeypadCell(
+                        label = "−",
+                        backgroundColor = tokens.colors.surfaceMuted,
+                        contentColor = tokens.colors.inkPrimary,
+                        onClick = { onOperator('-') },
+                        modifier = Modifier.fillMaxWidth(),
+                        accessibilityLabel = "减",
+                    )
+                    KeypadCell(
+                        label = "+",
+                        backgroundColor = tokens.colors.surfaceMuted,
+                        contentColor = tokens.colors.inkPrimary,
+                        onClick = { onOperator('+') },
+                        modifier = Modifier.fillMaxWidth(),
+                        accessibilityLabel = "加",
                     )
                 }
             }

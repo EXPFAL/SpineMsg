@@ -165,6 +165,7 @@ internal fun SwissFormDialogShell(
     busy: Boolean,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    cancelLabel: String = "取消",
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val tokens = YunayuTheme.tokens
@@ -266,7 +267,7 @@ internal fun SwissFormDialogShell(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = "取消",
+                                text = cancelLabel,
                                 style = tokens.typography.body,
                                 color = if (!busy) tokens.colors.inkSecondary else tokens.colors.inkMuted,
                                 maxLines = 1,
