@@ -57,6 +57,7 @@ import com.expfal.yunayu.ui.component.SwissNavDestination
 import com.expfal.yunayu.ui.component.SwissSpineScaffold
 import com.expfal.yunayu.ui.theme.YunayuTheme
 import com.expfal.yunayu.ui.theme.smartNavBarBottomPadding
+import java.time.LocalDate
 import kotlin.math.roundToInt
 
 /** 趋势柱点（周/月为近 6 期，年为 1–12 月）。 */
@@ -108,7 +109,7 @@ data class SwissTopExpenseRow(
 )
 
 /** 切片 3A：「统」极限密度 UI 快照。 */
-data class ReportSwissUiState(
+internal data class ReportSwissUiState(
     val weekCode: String,
     val title: String,
     val totalExpenseText: String,
@@ -125,11 +126,12 @@ data class ReportSwissUiState(
     val footerSummaryText: String,
     val topSectionTitle: String = "本期大额 Top 3",
     val topEmptyText: String = "",
+    val heatmap: SwissMonthHeatmap? = null,
 )
 
 /** 切片 3A：极限密度统计页。 */
 @Composable
-fun ReportSwissContent(
+internal fun ReportSwissContent(
     state: ReportSwissUiState,
     onNavSelect: (SwissNavDestination) -> Unit,
     onViewDetailsClick: () -> Unit,
@@ -138,6 +140,7 @@ fun ReportSwissContent(
     onTrendPointClick: ((Int) -> Unit)? = null,
     onTopExpenseClick: ((Int) -> Unit)? = null,
     onCategoryDrill: ((SwissCategoryDrill) -> Unit)? = null,
+    onHeatmapDayClick: ((LocalDate) -> Unit)? = null,
     onToggleRest: () -> Unit = {},
     isDarkTheme: Boolean = false,
     onToggleTheme: () -> Unit = {},
@@ -246,6 +249,14 @@ fun ReportSwissContent(
                     onTrendPointClick = onTrendPointClick,
                 )
                 HorizontalDivider(color = tokens.colors.dividerSoft)
+
+                if (state.heatmap != null) {
+                    MonthHeatmapSection(
+                        heatmap = state.heatmap,
+                        onDayClick = onHeatmapDayClick,
+                    )
+                    HorizontalDivider(color = tokens.colors.dividerSoft)
+                }
 
                 // 支出大类构成（16dp 无字色带 + 48dp 瑞式索引表）
                 CategoryCompositionSection(
