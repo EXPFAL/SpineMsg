@@ -2,7 +2,7 @@
 
 本文是接入 [EXPFAL/SpineMsg](https://github.com/EXPFAL/SpineMsg) 的 AI Agent 共用宪章。路径、命令、约束与版本号以当前仓库代码为准。`docs/PRD.md`、`docs/SCAFFOLD.md` 含云娅记账历史口径，与代码或 `README.md` 冲突时，以代码与 `README.md` 为准。
 
-当前版本：**1.0.5**（`versionCode 6`）。默认分支：`main`。
+当前版本：**1.0.6**（`versionCode 7`）。默认分支：`main`。
 
 ---
 
