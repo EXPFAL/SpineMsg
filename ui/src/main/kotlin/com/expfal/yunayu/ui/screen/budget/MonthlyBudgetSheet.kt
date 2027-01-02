@@ -1,7 +1,6 @@
 package com.expfal.yunayu.ui.screen.budget
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,38 +9,40 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.expfal.yunayu.ui.theme.YunayuTheme
-import com.expfal.yunayu.ui.theme.smartNavBarBottomPadding
 import com.expfal.yunayu.ui.util.centsToBudgetText
 import com.expfal.yunayu.ui.util.filterBudgetInput
 import com.expfal.yunayu.ui.util.formatCents
@@ -49,10 +50,9 @@ import com.expfal.yunayu.ui.util.parseBudgetToCents
 import com.expfal.yunayu.ui.util.vibrateSuccess
 
 /**
- * 月度预算设置底部弹层：瑞士白黑锐角抽屉 + 4dp 墨黑锚边金额输入卡 +
+ * 月度预算设置弹窗：瑞士白黑锐角弹窗 + 4dp 墨黑锚边金额输入卡 +
  * 近两月实际支出智能推荐档位 + 单荧光黄保存主键。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MonthlyBudgetSheet(
     viewModel: MonthlyBudgetViewModel,
@@ -60,9 +60,11 @@ fun MonthlyBudgetSheet(
 ) {
     val tokens = YunayuTheme.tokens
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    var budgetText by remember { mutableStateOf(centsToBudgetText(uiState.budgetCents)) }
-    var saveFailed by remember { mutableStateOf(false) }
+    var budgetText by rememberSaveable { mutableStateOf(centsToBudgetText(uiState.budgetCents)) }
+    var saveFailed by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
+    val saving = uiState.saving
+    val maxDialogHeight = (LocalConfiguration.current.screenHeightDp.dp - 48.dp).coerceAtLeast(240.dp)
 
     LaunchedEffect(viewModel, context) {
         viewModel.events.collect { event ->
@@ -76,36 +78,43 @@ fun MonthlyBudgetSheet(
         }
     }
 
-    ModalBottomSheet(
-        containerColor = tokens.colors.paperWarm,
-        shape = RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp),
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(top = 12.dp, bottom = 8.dp)
-                    .size(width = 36.dp, height = 2.dp)
-                    .background(tokens.colors.inkPrimary),
-            )
-        },
-        onDismissRequest = { if (!uiState.saving) onDismissRequest() },
+    Dialog(
+        onDismissRequest = { if (!saving) onDismissRequest() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = !saving,
+            dismissOnClickOutside = !saving,
+        ),
     ) {
-        MonthlyBudgetSheetBody(
-            uiState = uiState,
-            budgetText = budgetText,
-            saveFailed = saveFailed,
-            onBudgetTextChange = { budgetText = filterBudgetInput(it) },
-            onSelectRecommendation = { budgetText = it },
-            onSave = {
-                val cents = parseBudgetToCents(budgetText)
-                if (cents != null) {
-                    saveFailed = false
-                    viewModel.saveMonthlyBudget(cents)
-                }
-            },
+        Surface(
             modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
                 .imePadding()
-                .padding(bottom = smartNavBarBottomPadding(realExtra = 14.dp, fallback = 24.dp)),
-        )
+                .heightIn(max = maxDialogHeight),
+            shape = tokens.shapes.sharp,
+            color = tokens.colors.paperPure,
+            border = BorderStroke(tokens.dimens.borderFocus, tokens.colors.inkPrimary),
+            shadowElevation = 6.dp,
+        ) {
+            MonthlyBudgetSheetBody(
+                uiState = uiState,
+                budgetText = budgetText,
+                saveFailed = saveFailed,
+                onBudgetTextChange = { budgetText = filterBudgetInput(it) },
+                onSelectRecommendation = { budgetText = it },
+                onSave = {
+                    val cents = parseBudgetToCents(budgetText)
+                    if (cents != null) {
+                        saveFailed = false
+                        viewModel.saveMonthlyBudget(cents)
+                    }
+                },
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 16.dp, bottom = 20.dp),
+            )
+        }
     }
 }
 
