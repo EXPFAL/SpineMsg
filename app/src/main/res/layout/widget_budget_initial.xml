@@ -5,7 +5,10 @@
     android:background="@drawable/bg_widget_card"
     android:gravity="center_vertical"
     android:orientation="vertical"
-    android:padding="16dp">
+    android:paddingStart="10dp"
+    android:paddingTop="4dp"
+    android:paddingEnd="6dp"
+    android:paddingBottom="4dp">
 
     <TextView
         android:layout_width="wrap_content"
@@ -17,8 +20,8 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:text="加载中…"
+        android:layout_marginTop="2dp"
+        android:text="@string/widget_budget_loading"
         android:textColor="@color/widget_text_primary"
         android:textSize="18sp"
         android:textStyle="bold" />

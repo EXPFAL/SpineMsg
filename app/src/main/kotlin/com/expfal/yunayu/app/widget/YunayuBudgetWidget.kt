@@ -2,6 +2,9 @@ package com.expfal.yunayu.app.widget
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
+import android.util.Log
+import androidx.annotation.ColorRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.DpSize
@@ -10,6 +13,7 @@ import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.ImageProvider
+import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -28,6 +32,7 @@ import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.width
+import androidx.glance.text.FontFamily
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
@@ -37,25 +42,21 @@ import com.expfal.yunayu.domain.repository.MonthlyBudgetRepository
 import com.expfal.yunayu.domain.repository.TransactionRepository
 import com.expfal.yunayu.domain.usecase.MonthlyBudgetEngine
 import com.expfal.yunayu.ui.screen.home.ACTION_QUICK_ADD
-import com.expfal.yunayu.ui.util.formatCents
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import java.time.LocalDate
+import androidx.glance.unit.ColorProvider as GlanceColorProvider
 
 private val COMPACT_SIZE = DpSize(140.dp, 110.dp)
 private val WIDE_SIZE = DpSize(250.dp, 110.dp)
 
-private val COLOR_PRIMARY_TEXT = ColorProvider(day = Color(0xFF3D2E2B), night = Color(0xFFF5E9E6))
-private val COLOR_MUTED_TEXT = ColorProvider(day = Color(0xFF8C7672), night = Color(0xFFB8A29E))
-private val COLOR_ACCENT_TEXT = ColorProvider(day = Color(0xFF7A4F4F), night = Color(0xFFF2B8C6))
-private val COLOR_OVER_BUDGET = ColorProvider(day = Color(0xFFB3261E), night = Color(0xFFF2B8B5))
-private val COLOR_ON_ACTION = ColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF3A1D25))
-
 /**
- * 桌面小组件：奶油白 × 樱粉小卡片，直显「本周还可花 / 持有资金」并提供一键「+ 记一笔」入口。
+ * 桌面小组件：瑞士工业仪表卡，跟随系统浅色/深色，展示「本周还可花 / 本周已超支 / 持有资金 / 读取失败」
+ * 并提供唯一荧光黄「＋ 记一笔」入口。
  */
 class YunayuBudgetWidget : GlanceAppWidget() {
 
@@ -64,17 +65,28 @@ class YunayuBudgetWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val state = loadWidgetState(context)
         provideContent {
+            val glanceContext = LocalContext.current
             val size = LocalSize.current
-            BudgetWidgetContent(
-                context = context,
+            val colors = resolveWidgetColors(glanceContext)
+            val tier = widgetSizeTier(size.width.value)
+            val fontScale = glanceContext.resources.configuration.fontScale
+            val presentation = widgetPresentation(
                 state = state,
-                isWide = size.width >= WIDE_THRESHOLD,
+                tier = tier,
+                fontScale = fontScale,
+            )
+
+            BudgetWidgetContent(
+                context = glanceContext,
+                presentation = presentation,
+                colors = colors,
+                tier = tier,
             )
         }
     }
 
-    private suspend fun loadWidgetState(context: Context): WidgetState {
-        return runCatching {
+    private suspend fun loadWidgetState(context: Context): WidgetLoadState {
+        return try {
             val entry = EntryPointAccessors.fromApplication(
                 context.applicationContext,
                 WidgetEntryPoint::class.java,
@@ -82,32 +94,29 @@ class YunayuBudgetWidget : GlanceAppWidget() {
             val budgetCents = entry.monthlyBudgetRepository().observeMonthlyBudgetCents().first()
             if (budgetCents > 0L) {
                 val snapshot = entry.monthlyBudgetEngine().observeSnapshot(LocalDate.now()).first()
-                WidgetState(
-                    hasBudget = true,
+                WidgetLoadState.Loaded(
+                    budgetCents = budgetCents,
                     weeklyRemainingCents = snapshot.weeklyRemainingCents,
                     monthlyRemainingCents = snapshot.remainingCents,
+                    spentThisWeekCents = snapshot.spentThisWeekCents,
                     heldCents = 0L,
-                    isOverBudget = snapshot.weeklyRemainingCents <= 0L && snapshot.spentThisWeekCents > 0L,
                 )
             } else {
                 val held = entry.transactionRepository().observeHeldCents().first()
-                WidgetState(
-                    hasBudget = false,
+                WidgetLoadState.Loaded(
+                    budgetCents = budgetCents,
                     weeklyRemainingCents = 0L,
                     monthlyRemainingCents = 0L,
+                    spentThisWeekCents = 0L,
                     heldCents = held,
-                    isOverBudget = false,
                 )
             }
-        }.getOrDefault(
-            WidgetState(
-                hasBudget = false,
-                weeklyRemainingCents = 0L,
-                monthlyRemainingCents = 0L,
-                heldCents = 0L,
-                isOverBudget = false,
-            ),
-        )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to load budget widget state", e)
+            WidgetLoadState.LoadError
+        }
     }
 
     @EntryPoint
@@ -119,23 +128,47 @@ class YunayuBudgetWidget : GlanceAppWidget() {
     }
 
     companion object {
-        private val WIDE_THRESHOLD = 220.dp
+        private const val TAG = "YunayuBudgetWidget"
     }
 }
 
-private data class WidgetState(
-    val hasBudget: Boolean,
-    val weeklyRemainingCents: Long,
-    val monthlyRemainingCents: Long,
-    val heldCents: Long,
-    val isOverBudget: Boolean,
+private data class WidgetColors(
+    val primary: GlanceColorProvider,
+    val muted: GlanceColorProvider,
+    val alertInk: GlanceColorProvider,
+    val onAction: GlanceColorProvider,
+) {
+    fun resolve(role: WidgetTextColorRole): GlanceColorProvider =
+        when (role) {
+            WidgetTextColorRole.PRIMARY -> primary
+            WidgetTextColorRole.MUTED -> muted
+            WidgetTextColorRole.ALERT_INK -> alertInk
+        }
+}
+
+private fun resolveWidgetColors(context: Context): WidgetColors = WidgetColors(
+    primary = widgetColor(context, R.color.widget_text_primary),
+    muted = widgetColor(context, R.color.widget_text_muted),
+    alertInk = widgetColor(context, R.color.widget_alert_ink),
+    onAction = widgetColor(context, R.color.widget_on_action),
 )
+
+private fun widgetColor(context: Context, @ColorRes resId: Int): GlanceColorProvider {
+    fun resolve(night: Boolean): Color {
+        val config = Configuration(context.resources.configuration)
+        val mode = if (night) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+        config.uiMode = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or mode
+        return Color(context.createConfigurationContext(config).resources.getColor(resId, null))
+    }
+    return ColorProvider(day = resolve(false), night = resolve(true))
+}
 
 @Composable
 private fun BudgetWidgetContent(
     context: Context,
-    state: WidgetState,
-    isWide: Boolean,
+    presentation: WidgetPresentation,
+    colors: WidgetColors,
+    tier: WidgetSizeTier,
 ) {
     val openHomeIntent = Intent(context, MainActivity::class.java).apply {
         action = Intent.ACTION_MAIN
@@ -146,105 +179,150 @@ private fun BudgetWidgetContent(
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
     }
 
-    val title = if (state.hasBudget) "本周还可花" else "持有资金"
-    val amountCents = if (state.hasBudget) state.weeklyRemainingCents else state.heldCents
-    val amountText = "¥ ${formatCents(amountCents)}"
-    val amountColor = when {
-        state.isOverBudget -> COLOR_OVER_BUDGET
-        state.hasBudget -> COLOR_PRIMARY_TEXT
-        else -> COLOR_ACCENT_TEXT
-    }
-    val subtitle = if (state.hasBudget) {
-        "本月剩 ¥${formatCents(state.monthlyRemainingCents)}"
+    val cardBackgroundRes = if (presentation.showOverAnchor) {
+        R.drawable.bg_widget_card_over
     } else {
-        "点此设置月度预算"
+        R.drawable.bg_widget_card
+    }
+
+    val rootModifier = when (tier) {
+        WidgetSizeTier.COMPACT ->
+            GlanceModifier
+                .fillMaxSize()
+                .background(ImageProvider(cardBackgroundRes))
+                .clickable(actionStartActivity(openHomeIntent))
+                .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+
+        WidgetSizeTier.WIDE ->
+            GlanceModifier
+                .fillMaxSize()
+                .background(ImageProvider(cardBackgroundRes))
+                .clickable(actionStartActivity(openHomeIntent))
+                .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)
     }
 
     Box(
-        modifier = GlanceModifier
-            .fillMaxSize()
-            .background(ImageProvider(R.drawable.bg_widget_card))
-            .clickable(actionStartActivity(openHomeIntent))
-            .padding(16.dp),
+        modifier = rootModifier,
         contentAlignment = Alignment.Center,
     ) {
-        if (isWide) {
-            Row(
-                modifier = GlanceModifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(
-                    modifier = GlanceModifier.defaultWeight(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = title,
-                        style = TextStyle(color = COLOR_MUTED_TEXT, fontSize = 12.sp),
-                        maxLines = 1,
-                    )
-                    Spacer(modifier = GlanceModifier.height(2.dp))
-                    Text(
-                        text = amountText,
-                        style = TextStyle(
-                            color = amountColor,
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Bold,
-                        ),
-                        maxLines = 1,
-                    )
-                    Spacer(modifier = GlanceModifier.height(2.dp))
-                    Text(
-                        text = subtitle,
-                        style = TextStyle(color = COLOR_MUTED_TEXT, fontSize = 11.sp),
-                        maxLines = 1,
-                    )
-                }
-                Spacer(modifier = GlanceModifier.width(12.dp))
-                QuickAddPill(
-                    intent = openQuickAddIntent,
-                    modifier = GlanceModifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                )
-            }
-        } else {
-            Column(
-                modifier = GlanceModifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = title,
-                    style = TextStyle(color = COLOR_MUTED_TEXT, fontSize = 12.sp),
-                    maxLines = 1,
-                )
-                Spacer(modifier = GlanceModifier.height(2.dp))
-                Text(
-                    text = amountText,
-                    style = TextStyle(
-                        color = amountColor,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                    maxLines = 1,
-                )
-                Spacer(modifier = GlanceModifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    style = TextStyle(color = COLOR_MUTED_TEXT, fontSize = 11.sp),
-                    maxLines = 1,
-                )
-                Spacer(modifier = GlanceModifier.defaultWeight())
-                QuickAddPill(
-                    intent = openQuickAddIntent,
-                    modifier = GlanceModifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                )
-            }
+        when (tier) {
+            WidgetSizeTier.WIDE -> WideWidgetContent(
+                presentation = presentation,
+                colors = colors,
+                openQuickAddIntent = openQuickAddIntent,
+            )
+
+            WidgetSizeTier.COMPACT -> CompactWidgetContent(
+                presentation = presentation,
+                colors = colors,
+                openQuickAddIntent = openQuickAddIntent,
+            )
         }
     }
 }
 
 @Composable
-private fun QuickAddPill(
+private fun CompactWidgetContent(
+    presentation: WidgetPresentation,
+    colors: WidgetColors,
+    openQuickAddIntent: Intent,
+) {
+    Column(
+        modifier = GlanceModifier.fillMaxSize(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        HeaderAndPrimary(
+            presentation = presentation,
+            colors = colors,
+        )
+        Spacer(modifier = GlanceModifier.height(2.dp))
+        Spacer(modifier = GlanceModifier.defaultWeight())
+        QuickAddSquare(
+            label = presentation.quickAddText,
+            onActionColor = colors.onAction,
+            intent = openQuickAddIntent,
+            modifier = GlanceModifier
+                .fillMaxWidth()
+                .height(32.dp),
+        )
+    }
+}
+
+@Composable
+private fun WideWidgetContent(
+    presentation: WidgetPresentation,
+    colors: WidgetColors,
+    openQuickAddIntent: Intent,
+) {
+    Row(
+        modifier = GlanceModifier.fillMaxSize(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = GlanceModifier.defaultWeight(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            HeaderAndPrimary(
+                presentation = presentation,
+                colors = colors,
+            )
+            if (presentation.showSubtitle) {
+                Spacer(modifier = GlanceModifier.height(2.dp))
+                Text(
+                    text = presentation.subtitle,
+                    style = TextStyle(
+                        color = colors.muted,
+                        fontSize = presentation.subtitleFontSp.sp,
+                        fontFamily = if (presentation.isSubtitleMonospace) FontFamily.Monospace else null,
+                    ),
+                    maxLines = 1,
+                )
+            }
+        }
+        Spacer(modifier = GlanceModifier.width(8.dp))
+        QuickAddSquare(
+            label = presentation.quickAddText,
+            onActionColor = colors.onAction,
+            intent = openQuickAddIntent,
+            modifier = GlanceModifier
+                .width(80.dp)
+                .height(48.dp),
+        )
+    }
+}
+
+@Composable
+private fun HeaderAndPrimary(
+    presentation: WidgetPresentation,
+    colors: WidgetColors,
+) {
+    if (presentation.showEyebrow) {
+        Text(
+            text = presentation.eyebrow,
+            style = TextStyle(
+                color = colors.resolve(presentation.eyebrowColor),
+                fontSize = WIDGET_EYEBROW_FONT_SP.sp,
+            ),
+            maxLines = 1,
+        )
+        Spacer(modifier = GlanceModifier.height(2.dp))
+    }
+    Text(
+        text = presentation.primaryText,
+        style = TextStyle(
+            color = colors.resolve(presentation.primaryColor),
+            fontSize = presentation.primaryFontSp.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = if (presentation.isAmountMonospace) FontFamily.Monospace else null,
+        ),
+        maxLines = 1,
+    )
+}
+
+@Composable
+private fun QuickAddSquare(
+    label: String,
+    onActionColor: GlanceColorProvider,
     intent: Intent,
     modifier: GlanceModifier = GlanceModifier,
 ) {
@@ -256,10 +334,10 @@ private fun QuickAddPill(
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = "+ 记一笔",
+            text = label,
             style = TextStyle(
-                color = COLOR_ON_ACTION,
-                fontSize = 13.sp,
+                color = onActionColor,
+                fontSize = WIDGET_QUICK_ADD_FONT_SP.sp,
                 fontWeight = FontWeight.Bold,
             ),
             maxLines = 1,

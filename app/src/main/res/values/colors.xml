@@ -8,8 +8,12 @@
     <color name="window_background">#E8E8E1</color>
     <!-- 桌面小组件浅色瑞士色板 -->
     <color name="widget_card_bg">#FFFFFF</color>
-    <color name="widget_card_border">#CECEC5</color>
+    <color name="widget_card_border">#0D0D0D</color>
     <color name="widget_action_bg">#D9FF00</color>
+    <color name="widget_action_stroke">#0D0D0D</color>
+    <color name="widget_on_action">#0D0D0D</color>
     <color name="widget_text_primary">#0D0D0D</color>
     <color name="widget_text_muted">#525252</color>
+    <color name="widget_alert_ink">#991B1B</color>
+    <color name="widget_alert_block">#B91C1C</color>
 </resources>
